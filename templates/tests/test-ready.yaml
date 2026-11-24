@@ -1,0 +1,65 @@
+# A normal resource, so `helm uninstall` removes it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tentris.fullname" . }}-test
+  labels:
+    {{- include "tentris.labels" . | nindent 4 }}
+    app.kubernetes.io/component: test
+data:
+  test.sh: |
+    {{- .Files.Get "files/test.sh" | nindent 4 }}
+---
+# Helm does not track test hooks.
+# This pod stays until the next `helm test`, even after `helm uninstall`.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ include "tentris.fullname" . }}-test
+  # No app.kubernetes.io/name label, so the service does not select this pod.
+  labels:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/component: test
+  annotations:
+    "helm.sh/hook": test
+    "helm.sh/hook-delete-policy": before-hook-creation
+spec:
+  restartPolicy: Never
+  automountServiceAccountToken: false
+  enableServiceLinks: false
+  {{- with .Values.imagePullSecrets }}
+  imagePullSecrets:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  containers:
+    - name: test
+      image: {{ printf "%s:%s" .Values.test.image.repository .Values.test.image.tag }}
+      imagePullPolicy: {{ .Values.test.image.pullPolicy }}
+      command:
+        - /bin/sh
+        - /scripts/test.sh
+      env:
+        - name: TENTRIS_URL
+          value: {{ printf "%s://%s.%s.svc:%v" (include "tentris.scheme" .) (include "tentris.fullname" .) .Release.Namespace .Values.service.port | quote }}
+        {{- include "tentris.authEnv" . | nindent 8 }}
+      # The curl image names its user instead of giving a uid, so kubelet cannot check runAsNonRoot without these ids.
+      # They are the ids of curl_user and curl_group in that image.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities:
+          drop:
+            - ALL
+        seccompProfile:
+          type: RuntimeDefault
+      volumeMounts:
+        - name: scripts
+          mountPath: /scripts
+          readOnly: true
+  volumes:
+    - name: scripts
+      configMap:
+        name: {{ include "tentris.fullname" . }}-test

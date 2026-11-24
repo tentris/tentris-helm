@@ -1,0 +1,14 @@
+# An example config with a few common settings.
+# Pass it with `--set-file config=examples/example-config.toml`.
+# All keys and their default values are listed in https://docs.tentris.io/configuration_file.html.
+
+[serve]
+# Writes one JSON object per log line.
+log-output-format = "json"
+# Makes the default graph the union of all graphs.
+default-graph-mode = "union"
+
+# Turns on the /mcp endpoint for AI agents, see https://docs.tentris.io/mcp.html.
+# With authentication disabled, the endpoint is open to everyone.
+# With authentication enabled, it accepts only API tokens.
+[serve.mcp]
