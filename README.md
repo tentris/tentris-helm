@@ -182,8 +182,6 @@ With TLS in the pod, also set `nginx.ingress.kubernetes.io/backend-protocol: HTT
 
 Tentris reads N-Triples, Turtle, N-Quads, TriG and RDF/XML.
 
-### Small datasets: while the server runs
-
 Send files over HTTP, through a port-forward or the ingress.
 Leave out `--user` if authentication is off.
 
@@ -205,31 +203,3 @@ curl --fail-with-body --user "admin:${PASSWORD}" \
   --data-urlencode 'update=LOAD <https://example.org/dump.nt> INTO GRAPH <http://example.org/dump>' \
   'http://localhost:9080/update'
 ```
-
-### Large datasets: before the server starts
-
-Offline bulk-loading is faster for large datasets.
-To use offline bulk-loading on the first start, set the environment variable `TENTRIS_RDF_FILE` to files or folders inside the pod.
-
-```yaml
-extraEnv:
-  - name: TENTRIS_RDF_FILE
-    value: /seed
-extraVolumes:
-  - name: seed
-    persistentVolumeClaim:
-      claimName: tentris-seed
-extraVolumeMounts:
-  - name: seed
-    mountPath: /seed
-    readOnly: true
-startupProbe:
-  periodSeconds: 10
-  failureThreshold: 720 # 720 checks, 10 seconds apart, allow 2 hours.
-```
-
-- User 998 must be able to read the files.
-- Any kind of volume works, for example an init container that downloads the files into an `emptyDir`.
-- If you use `helm install --wait`, also set a `--timeout` longer than the expected loading time.
-- If the pod stops during the load, the next start resumes it.
-- After the first start, `TENTRIS_RDF_FILE` is not considered.

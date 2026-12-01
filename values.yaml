@@ -113,7 +113,7 @@ securityContext:
 # Tentris needs time to finish running queries and loads when it is stopped.
 terminationGracePeriodSeconds: 120
 
-# The startup budget covers what the entrypoint does before the server starts listening (e.g., init, user creation and offline loading).
+# The startup budget covers what the entrypoint does before the server starts listening (e.g., init and user creation).
 # Opening the datastore, including a repair after a crash, only delays readiness.
 startupProbe:
   periodSeconds: 10
