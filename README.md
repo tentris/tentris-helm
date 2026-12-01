@@ -22,7 +22,7 @@ helm test tentris --namespace tentris
 Some settings only take effect on the first start and need to set them up before `helm install`:
 
 1. Create the namespace with `kubectl create namespace tentris`.
-2. If needed, create the XFS StorageClass ([Storage](#storage)).
+2. If needed, create the StorageClass ([Storage](#storage)).
 3. Create the Secrets ([Authentication](#authentication) and [License](#license)).
 4. Write all settings into a values file, and pass it with `-f` on every install and upgrade.
 5. Run `helm upgrade --install` with `--namespace tentris -f <file>`.
@@ -139,17 +139,20 @@ On XFS or btrfs, a snapshot takes almost no space, whereas, on ext4, a snapshot 
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
-  name: tentris-xfs
+  name: tentris-sc
 provisioner: ebs.csi.aws.com   # or pd.csi.storage.gke.io, disk.csi.azure.com, ...
 parameters:
-  csi.storage.k8s.io/fstype: xfs
+  csi.storage.k8s.io/fstype: xfs # use ext4, if xfs is not supported
 volumeBindingMode: WaitForFirstConsumer
 allowVolumeExpansion: true
+reclaimPolicy: Retain
 ```
+
+With `Retain`, deleting the PVC keeps the disk; the PersistentVolume and the disk need to be manually removed when the data is no longer needed.
 
 ```yaml
 persistence:
-  storageClassName: tentris-xfs
+  storageClassName: tentris-sc
   size: 100Gi
 ```
 
@@ -208,8 +211,8 @@ curl --fail-with-body --user "admin:${PASSWORD}" \
 
 ### Large datasets: before the server starts
 
-Loading before the server starts is much faster.
-Set `TENTRIS_RDF_FILE` to files or folders inside the pod, and Tentris loads them on the first start.
+Offline bulk-loading is faster for large datasets.
+To use offline bulk-loading on the first start, set the environment variable `TENTRIS_RDF_FILE` to files or folders inside the pod.
 
 ```yaml
 extraEnv:
@@ -223,14 +226,13 @@ extraVolumeMounts:
   - name: seed
     mountPath: /seed
     readOnly: true
-# The server does not answer until the load is done.
-# 8640 checks, 10 seconds apart, allow 24 hours.
 startupProbe:
-  failureThreshold: 8640
+  periodSeconds: 10
+  failureThreshold: 720 # 720 checks, 10 seconds apart, allow 2 hours.
 ```
 
 - User 998 must be able to read the files.
 - Any kind of volume works, for example an init container that downloads the files into an `emptyDir`.
-- With `helm install --wait`, set a `--timeout` longer than the load.
-- If the pod stops during the load, the next start continues it.
-- After the first start, `TENTRIS_RDF_FILE` does nothing, so you can leave it or remove it.
+- If you use `helm install --wait`, also set a `--timeout` longer than the expected loading time.
+- If the pod stops during the load, the next start resumes it.
+- After the first start, `TENTRIS_RDF_FILE` is not considered.
