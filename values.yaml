@@ -36,6 +36,7 @@ persistence:
   # Empty means the cluster's default storage class.
   # A filesystem with reflinks (XFS, btrfs) keeps snapshots small, see the README.
   storageClassName: ""
+  # A Kubernetes quantity, for example 10Gi or 100G (not 10GB).
   size: 10Gi
   annotations: {}
 

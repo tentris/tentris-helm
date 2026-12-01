@@ -127,7 +127,7 @@
       "properties": {
         "enabled": { "type": "boolean" },
         "storageClassName": { "type": "string" },
-        "size": { "type": "string", "minLength": 1 },
+        "size": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?(Ki|Mi|Gi|Ti|Pi|Ei|k|M|G|T|P|E)?$" },
         "annotations": { "type": "object" }
       }
     },
