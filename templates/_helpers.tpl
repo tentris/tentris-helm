@@ -5,16 +5,21 @@
 {{- end }}
 
 {{- define "tentris.fullname" -}}
+{{- $fullname := "" }}
 {{- if .Values.fullnameOverride }}
-{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" }}
+{{- $fullname = .Values.fullnameOverride | trimSuffix "-" }}
 {{- else }}
 {{- $name := default .Chart.Name .Values.nameOverride }}
 {{- if contains $name .Release.Name }}
-{{- .Release.Name | trunc 63 | trimSuffix "-" }}
+{{- $fullname = .Release.Name | trimSuffix "-" }}
 {{- else }}
-{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" }}
+{{- $fullname = printf "%s-%s" .Release.Name $name | trimSuffix "-" }}
 {{- end }}
 {{- end }}
+{{- if gt (len $fullname) 52 }}
+{{- fail (printf "The name %q has %d characters, but a StatefulSet name can have at most 52. Use a shorter release name or fullnameOverride." $fullname (len $fullname)) }}
+{{- end }}
+{{- $fullname }}
 {{- end }}
 
 {{- define "tentris.chart" -}}
