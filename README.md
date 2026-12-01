@@ -153,6 +153,9 @@ persistence:
   size: 100Gi
 ```
 
+To grow the disk after the install, edit the size of the volume claim `data-tentris-0` (for a release named `tentris`).
+`helm upgrade` cannot do it, because Kubernetes does not allow changes to a StatefulSet's volume claim template.
+
 Tentris reads its data through memory, and that memory counts towards the pod's memory limit.
 Set the limit high enough for the data that queries use often, or Tentris keeps reading it from disk.
 
@@ -197,6 +200,11 @@ curl --fail-with-body --user "admin:${PASSWORD}" --request PUT \
 curl --fail-with-body --user "admin:${PASSWORD}" --request PUT \
   --header 'Content-Type: application/n-triples' --upload-file dump.nt \
   --url-query 'graph=http://example.org/dump' 'http://localhost:9080/graph-store'
+
+# Add a file with named graphs (N-Quads or TriG) to the dataset.
+curl --fail-with-body --user "admin:${PASSWORD}" --request POST \
+  --header 'Content-Type: application/n-quads' --upload-file dump.nq \
+  'http://localhost:9080/graph-store?dataset'
 
 # Let Tentris download a file itself. The pod must be able to reach the URL.
 curl --fail-with-body --user "admin:${PASSWORD}" \
