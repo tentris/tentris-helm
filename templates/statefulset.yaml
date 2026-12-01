@@ -125,6 +125,8 @@ spec:
                   items:
                     - key: tentris-license.toml
                       path: tentris-license.toml
+                      # Tentris reads the license through its group (set by fsGroup)
+                      mode: 0440
               {{- end }}
         - name: logs
           emptyDir: {}
@@ -134,6 +136,8 @@ spec:
         - name: tls
           secret:
             secretName: {{ .Values.tls.existingSecret }}
+            # Tentris reads the key through its group (set by fsGroup)
+            defaultMode: 0440
         {{- end }}
         {{- if not .Values.persistence.enabled }}
         - name: data
