@@ -1,0 +1,7 @@
+# The chart sits at the repository root, so keep git and editor files out of the package.
+.git/
+.gitignore
+.github/
+.vscode/
+.idea/
+*.tgz

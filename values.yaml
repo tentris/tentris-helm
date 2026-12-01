@@ -1,6 +1,7 @@
 # --- ConfigMap and Secrets ---
 
-# Contents of example-config.toml, see https://docs.tentris.io/configuration_file.html.
+# Text of a Tentris config file (TOML), for example examples/example-config.toml.
+# All keys are listed in https://docs.tentris.io/configuration_file.html.
 # Setting datastore-path, debug-log-path or serve.bind-address has no effect, because the chart and image override them.
 # Example:
 #   config: |

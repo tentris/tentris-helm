@@ -5,7 +5,7 @@ Runs [Tentris](https://tentris.io) on Kubernetes: one pod with one disk.
 ## Install
 
 ```sh
-helm install tentris ./deploy/helm --namespace tentris --create-namespace
+helm install tentris . --namespace tentris --create-namespace
 kubectl --namespace tentris port-forward svc/tentris 9080:9080
 ```
 
@@ -62,7 +62,7 @@ config: |
 The config file can be passed with `--set-file` on `install` and `upgrade`:
 
 ```sh
-helm upgrade --install tentris ./deploy/helm --namespace tentris --set-file config=./deploy/helm/examples/example-config.toml
+helm upgrade --install tentris . --namespace tentris --set-file config=examples/example-config.toml
 ```
 
 Notes:
