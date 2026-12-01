@@ -146,12 +146,3 @@ initContainers: []
 nodeSelector: {}
 tolerations: []
 affinity: {}
-
-# --- Test Pod (helm test) ---
-
-# The pod that `helm test` runs to check that the server answers.
-test:
-  image:
-    repository: curlimages/curl
-    tag: 8.22.0
-    pullPolicy: IfNotPresent

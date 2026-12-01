@@ -108,13 +108,6 @@
     "initContainers": { "type": "array" },
     "nodeSelector": { "type": "object" },
     "tolerations": { "type": "array" },
-    "affinity": { "type": "object" },
-    "test": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "image": { "$ref": "#/definitions/image" }
-      }
-    }
+    "affinity": { "type": "object" }
   }
 }

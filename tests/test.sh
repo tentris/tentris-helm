@@ -1,6 +1,6 @@
 #!/bin/sh
 # Checks that a Tentris server is ready and answers SPARQL queries.
-# The Helm chart runs it with `helm test`, but it also works on its own.
+# It is for CI and local testing, and it is not part of the packaged chart.
 #
 # Environment:
 #   TENTRIS_URL    base URL of the server, for example http://tentris:9080

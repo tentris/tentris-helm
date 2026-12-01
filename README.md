@@ -9,13 +9,13 @@ helm install tentris . --namespace tentris --create-namespace
 kubectl --namespace tentris port-forward svc/tentris 9080:9080
 ```
 
-Then open http://localhost:9080/ui.
-
-To check that the server answers queries:
+To check that the server is ready, run the following command in another terminal.
 
 ```sh
-helm test tentris --namespace tentris
+curl --fail http://localhost:9080/health/ready
 ```
+
+Once the server is ready, the UI can be accessed at http://localhost:9080/ui.
 
 ## Production install
 
@@ -26,7 +26,6 @@ Some settings only take effect on the first start and need to set them up before
 3. Create the Secrets ([Authentication](#authentication) and [License](#license)).
 4. Write all settings into a values file, and pass it with `-f` on every install and upgrade.
 5. Run `helm upgrade --install` with `--namespace tentris -f <file>`.
-6. Run `helm test`.
 
 ## Good to know
 
@@ -34,8 +33,6 @@ Some settings only take effect on the first start and need to set them up before
   A second pod would get its own empty disk.
 - `helm uninstall` keeps the data.
   To delete it, delete the volume claim `data-tentris-0` (for a release named `tentris`).
-- `helm uninstall` leaves the test pod `tentris-test` behind.
-  Delete it by hand if you ran `helm test`.
 - The pod runs as user 998. The user does not have root privileges.
   This works in namespaces with the `restricted` Pod Security Standard.
 - Changing `config` (i.e., the config file) restarts the pod.
