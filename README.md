@@ -49,7 +49,7 @@ Create the namespace before the Secrets with `kubectl create namespace tentris`.
 
 ### Config file
 
-`config` holds the text of `example-config.toml`.
+`config` holds the text of a Tentris config file (TOML), for example [`examples/example-config.toml`](examples/example-config.toml).
 The [configuration reference](https://docs.tentris.io/configuration_file.html) lists all keys and their default values.
 
 ```yaml
@@ -62,7 +62,7 @@ config: |
 The config file can be passed with `--set-file` on `install` and `upgrade`:
 
 ```sh
-helm upgrade --install tentris ./deploy/helm --namespace tentris --set-file config=example-config.toml
+helm upgrade --install tentris ./deploy/helm --namespace tentris --set-file config=./deploy/helm/examples/example-config.toml
 ```
 
 Notes:
