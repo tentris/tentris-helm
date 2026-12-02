@@ -9,7 +9,7 @@ helm install tentris . --namespace tentris --create-namespace
 kubectl --namespace tentris port-forward svc/tentris 9080:9080
 ```
 
-To check that the server is ready, run the following command in another terminal.
+To check that the server is ready, the following command can be executed in another terminal.
 
 ```sh
 curl --fail http://localhost:9080/health/ready
@@ -19,7 +19,7 @@ Once the server is ready, the UI can be accessed at http://localhost:9080/ui.
 
 ## Production install
 
-Some settings only take effect on the first start and need to set them up before `helm install`:
+Some settings only take effect on the first start and need to be configured before `helm install`:
 
 1. Create the namespace with `kubectl create namespace tentris`.
 2. If needed, create the StorageClass ([Storage](#storage)).
@@ -64,8 +64,8 @@ helm upgrade --install tentris . --namespace tentris --set-file config=examples/
 
 Notes:
 
-- `datastore-path`, `debug-log-path` and `serve.bind-address` are ignored, the chart and image set them.
-- Tentris does not start if the config has an unknown key, and the log names the key.
+- `datastore-path`, `debug-log-path` and `serve.bind-address` are ignored; the chart and image set their value.
+- Tentris does not start if the config has an unknown key; in such a case, the config needs to be fixed and followed by `helm upgrade`.
 
 ### Example config
 
@@ -86,12 +86,11 @@ auth:
   existingSecret: tentris-auth
 ```
 
+- If the secret does not have both keys, the pod does not start.
 - The user is created only on the first start, when the datastore is empty.
 - Changing the secret later does not change the password.
 - Turning authentication on for an existing datastore leaves you with no user to log in as.
-- Turn authentication on with the secret, not with `[serve.auth]` in `config`.
-  Without the secret, no user is created that can log in.
-  Use `[serve.auth]` in `config` only for its options, such as `allow-guests = true`.
+- Turn authentication on only with the secret; the configuration file should not be used.
 
 ### License
 
@@ -125,10 +124,9 @@ tls:
 
 ### Storage
 
-Use block storage that supports `fsGroup`, such as the standard disks of AWS, Google Cloud, or Azure.
+A block storage that supports `fsGroup` is required (e.g., the standard disks of AWS, Google Cloud, or Azure).
 The pod runs without root and `fsGroup` lets the pod create its data folder on the volume.
 File shares such as NFS do not work, because they ignore `fsGroup`.
-`fsGroup` is required, because Tentris needs a folder that only its own user can access.
 
 Tentris keeps snapshots of its data.
 On XFS or btrfs, a snapshot takes almost no space, whereas, on ext4, a snapshot is a full copy.
@@ -153,33 +151,32 @@ persistence:
   size: 100Gi
 ```
 
-To grow the disk after the install, edit the size of the volume claim `data-tentris-0` (for a release named `tentris`).
-`helm upgrade` cannot do it, because Kubernetes does not allow changes to a StatefulSet's volume claim template.
+To grow the disk after the install, the size of the volume claim `data-tentris-0` (for a release named `tentris`) needs to be edited.
+Using `helm upgrade` does not work, because Kubernetes does not allow changes to a StatefulSet's volume claim template.
 
-Tentris reads its data through memory, and that memory counts towards the pod's memory limit.
-Set the limit high enough for the data that queries use often, or Tentris keeps reading it from disk.
+### Resources
+
+The chart sets no resources by default.
+For example, the suggested resources for an instance of the Berlin SPARQL Benchmark (BSBM) with 100M triples are 32 GB of memory and a 150 GB disk (gp3 on AWS, or similar):
+
+```yaml
+resources:
+  requests:
+    memory: 32Gi
+  limits:
+    memory: 32Gi
+persistence:
+  storageClassName: tentris-sc
+  size: 150Gi
+```
+
+The number of cores (``resources.requests.cpu``) to be used needs to be adjusted according to the required number of concurrent reads (i.e., one CPU per read operation).
 
 ### Ingress
 
-Queries can run for minutes and uploads can be large, so raise the ingress limits.
-With ingress-nginx, for example:
-
-```yaml
-ingress:
-  enabled: true
-  className: nginx
-  annotations:
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
-    nginx.ingress.kubernetes.io/proxy-send-timeout: "600"
-    nginx.ingress.kubernetes.io/proxy-body-size: "0"
-  hosts:
-    - host: tentris.example.org
-      paths:
-        - path: /
-          pathType: Prefix
-```
-
-With TLS in the pod, also set `nginx.ingress.kubernetes.io/backend-protocol: HTTPS`.
+Many ingress controllers stop a request after 60 seconds and limit the size of request bodies.
+Their limits need to be raised to match the limits set in the config of Tentris.
+If Tentris serves HTTPS itself (`tls.existingSecret`), the ingress also needs to connect to it over HTTPS.
 
 ## Loading data
 
