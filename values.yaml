@@ -95,10 +95,9 @@ podSecurityContext:
   runAsUser: 998
   runAsGroup: 998
   fsGroup: 998
-  # By default, Kubernetes walks the whole volume on every start and gives the group access to every file.
-  # Tentris refuses to open a datastore that its group can access.
-  # With OnRootMismatch, the walk only happens while the top folder of the volume has the wrong group.
-  # That is the case on the first start, before the datastore exists.
+  # With Always (the Kubernetes default), Kubernetes gives the group access to every file on every start, which is slow on a large volume.
+  # With OnRootMismatch, it only does that while the top folder of the volume lacks that access (the first start).
+  # Tentris works with both, because the image removes the group's access to the datastore again.
   fsGroupChangePolicy: OnRootMismatch
   seccompProfile:
     type: RuntimeDefault

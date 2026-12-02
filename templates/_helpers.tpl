@@ -1,5 +1,3 @@
-{{/* The first six helpers are the standard ones from `helm create`. */}}
-
 {{- define "tentris.name" -}}
 {{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" }}
 {{- end }}
@@ -46,8 +44,6 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 {{- end }}
 
-{{/* The helpers below are specific to this chart. */}}
-
 {{- define "tentris.scheme" -}}
 {{- if .Values.tls.existingSecret }}https{{ else }}http{{ end }}
 {{- end }}
@@ -74,10 +70,7 @@ httpGet:
     secretKeyRef:
       name: {{ . }}
       key: username
-- name: TENTRIS_PASS
-  valueFrom:
-    secretKeyRef:
-      name: {{ . }}
-      key: password
+- name: TENTRIS_PASS_FILE
+  value: /auth/password
 {{- end }}
 {{- end }}
