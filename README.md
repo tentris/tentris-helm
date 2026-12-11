@@ -4,8 +4,10 @@ Runs [Tentris](https://tentris.io) on Kubernetes: one pod with one disk.
 
 ## Install
 
+The chart is published to the OCI registry `oci://ghcr.io/tentris/charts/tentris`.
+
 ```sh
-helm install tentris . --namespace tentris --create-namespace
+helm install tentris oci://ghcr.io/tentris/charts/tentris --namespace tentris --create-namespace
 kubectl --namespace tentris port-forward svc/tentris 9080:9080
 ```
 
@@ -25,7 +27,15 @@ Some settings only take effect on the first start and need to be configured befo
 2. If needed, create the StorageClass ([Storage](#storage)).
 3. Create the Secrets ([Authentication](#authentication) and [License](#license)).
 4. Write all settings into a values file, and pass it with `-f` on every install and upgrade.
-5. Run `helm upgrade --install` with `--namespace tentris -f <file>`.
+   `helm show values oci://ghcr.io/tentris/charts/tentris` prints all settings with their defaults.
+5. Install with a fixed chart version, so that an upgrade does not pull a newer chart by surprise:
+
+   ```sh
+   helm upgrade --install tentris oci://ghcr.io/tentris/charts/tentris --version <chart version> \
+     --namespace tentris -f values.yaml
+   ```
+
+   `helm show chart oci://ghcr.io/tentris/charts/tentris` prints the latest chart version.
 
 ## Good to know
 
@@ -59,7 +69,7 @@ config: |
 The config file can be passed with `--set-file` on `install` and `upgrade`:
 
 ```sh
-helm upgrade --install tentris . --namespace tentris --set-file config=examples/example-config.toml
+helm upgrade --install tentris oci://ghcr.io/tentris/charts/tentris --namespace tentris --set-file config=tentris-config.toml
 ```
 
 Notes:
@@ -180,7 +190,7 @@ If Tentris serves HTTPS itself (`tls.existingSecret`), the ingress also needs to
 
 ## Loading data
 
-Tentris reads N-Triples, Turtle, N-Quads, TriG and RDF/XML.
+Tentris reads N-Triples, Turtle, N-Quads, TriG, RDF/XML and JSON-LD.
 
 Send files over HTTP, through a port-forward or the ingress.
 Leave out `--user` if authentication is off.
