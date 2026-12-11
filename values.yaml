@@ -1,0 +1,148 @@
+# --- ConfigMap and Secrets ---
+
+# Text of a Tentris config file (TOML), for example examples/example-config.toml.
+# All keys are listed in https://docs.tentris.io/configuration_file.html.
+# Setting datastore-path, debug-log-path or serve.bind-address has no effect, because the chart and image override them.
+# Example:
+#   config: |
+#     [serve]
+#     log-output-format = "json"
+#     limit-query-duration-secs = 600
+config: ""
+
+# Setting the Secret turns authentication on, and creates the user when the datastore is new.
+# Changing the Secret later does not change the password, because the user already exists.
+# Turning auth on for an existing datastore leaves no user to log in as.
+auth:
+  # Name of a Secret with the keys username and password.
+  existingSecret: ""
+
+# Without a license Tentris runs under the non-commercial license.
+license:
+  # Name of a Secret with the key tentris-license.toml.
+  existingSecret: ""
+
+# TLS inside the pod.
+# Terminating TLS at the ingress is usually simpler.
+tls:
+  # Setting the name of a kubernetes.io/tls Secret turns TLS on.
+  existingSecret: ""
+
+# --- PersistentVolumeClaim ---
+
+persistence:
+  # Without persistence the data is lost when the pod is deleted.
+  enabled: true
+  # Empty means the cluster's default storage class.
+  # A filesystem with reflinks (XFS, btrfs) keeps snapshots small, see the README.
+  storageClassName: ""
+  # A Kubernetes quantity, for example 10Gi or 100G (not 10GB).
+  size: 10Gi
+  annotations: {}
+
+# --- Service ---
+
+service:
+  type: ClusterIP
+  port: 9080
+  annotations: {}
+
+# --- Ingress ---
+
+ingress:
+  enabled: false
+  className: ""
+  # Queries may run for limit-query-duration-secs (180 s by default), so raise the proxy timeouts.
+  # Uploads to /graph-store can be large, so raise the request body limit.
+  annotations: {}
+  hosts:
+    - host: tentris.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+# --- Names of all objects ---
+
+nameOverride: ""
+fullnameOverride: ""
+
+# --- ServiceAccount ---
+
+serviceAccount:
+  create: true
+  # Empty means the full name of the release.
+  name: ""
+  annotations: {}
+
+# --- StatefulSet ---
+
+image:
+  repository: ghcr.io/tentris/tentris
+  # Empty means v<appVersion> from Chart.yaml.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+podAnnotations: {}
+podLabels: {}
+
+# The image does not set a user and the pod runs as the image's tentris user (uid 998).
+# fsGroup lets that user create its datastore folder on the volume.
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 998
+  runAsGroup: 998
+  fsGroup: 998
+  # With Always (the Kubernetes default), Kubernetes gives the group access to every file on every start, which is slow on a large volume.
+  # With OnRootMismatch, it only does that while the top folder of the volume lacks that access (the first start).
+  # Tentris works with both, because the image removes the group's access to the datastore again.
+  fsGroupChangePolicy: OnRootMismatch
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+# Tentris needs time to finish running queries and loads when it is stopped.
+terminationGracePeriodSeconds: 120
+
+# The startup budget covers what the entrypoint does before the server starts listening (e.g., init and user creation).
+# Opening the datastore, including a repair after a crash, only delays readiness.
+startupProbe:
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 60
+livenessProbe:
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 6
+readinessProbe:
+  periodSeconds: 5
+  timeoutSeconds: 5
+  failureThreshold: 3
+
+# The page cache of the mapped datastore counts towards the memory limit.
+# Leave room for the part of the data that queries read often, or Tentris reads it from disk again and again.
+# Example:
+#   resources:
+#     requests:
+#       cpu: "2"
+#       memory: 8Gi
+#     limits:
+#       memory: 8Gi
+resources: {}
+
+extraEnv: []
+extraVolumes: []
+extraVolumeMounts: []
+initContainers: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

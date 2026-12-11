@@ -1,0 +1,210 @@
+# Tentris Helm chart
+
+Runs [Tentris](https://tentris.io) on Kubernetes: one pod with one disk.
+
+## Install
+
+```sh
+helm install tentris . --namespace tentris --create-namespace
+kubectl --namespace tentris port-forward svc/tentris 9080:9080
+```
+
+To check that the server is ready, the following command can be executed in another terminal.
+
+```sh
+curl --fail http://localhost:9080/health/ready
+```
+
+Once the server is ready, the UI can be accessed at http://localhost:9080/ui.
+
+## Production install
+
+Some settings only take effect on the first start and need to be configured before `helm install`:
+
+1. Create the namespace with `kubectl create namespace tentris`.
+2. If needed, create the StorageClass ([Storage](#storage)).
+3. Create the Secrets ([Authentication](#authentication) and [License](#license)).
+4. Write all settings into a values file, and pass it with `-f` on every install and upgrade.
+5. Run `helm upgrade --install` with `--namespace tentris -f <file>`.
+
+## Good to know
+
+- The chart always runs one pod.
+  A second pod would get its own empty disk.
+- `helm uninstall` keeps the data.
+  To delete it, delete the volume claim `data-tentris-0` (for a release named `tentris`).
+- The pod runs as user 998. The user does not have root privileges.
+  This works in namespaces with the `restricted` Pod Security Standard.
+- Changing `config` (i.e., the config file) restarts the pod.
+- Changing the content of the license or TLS Secret does not restart the pod.
+  Restart the pod with `kubectl --namespace tentris rollout restart statefulset/tentris`.
+
+## Configuration
+
+Secrets must be in the same namespace as the release.
+Create the namespace before the Secrets with `kubectl create namespace tentris`.
+
+### Config file
+
+`config` holds the text of a Tentris config file (TOML), for example [`examples/example-config.toml`](examples/example-config.toml).
+The [configuration reference](https://docs.tentris.io/configuration_file.html) lists all keys and their default values.
+
+```yaml
+config: |
+  [serve]
+  log-output-format = "json"
+  limit-query-duration-secs = 600
+```
+
+The config file can be passed with `--set-file` on `install` and `upgrade`:
+
+```sh
+helm upgrade --install tentris . --namespace tentris --set-file config=examples/example-config.toml
+```
+
+Notes:
+
+- `datastore-path`, `debug-log-path` and `serve.bind-address` are ignored; the chart and image set their value.
+- Tentris does not start if the config has an unknown key; in such a case, the config needs to be fixed and followed by `helm upgrade`.
+
+### Example config
+
+[`examples/example-config.toml`](examples/example-config.toml) turns on JSON logs, the union default graph and the endpoint for AI agents.
+The chart does not read it.
+
+### Authentication
+
+Create a secret with the keys `username` and `password`, then name it in `auth.existingSecret`:
+
+```sh
+kubectl --namespace tentris create secret generic tentris-auth \
+  --from-literal=username=admin --from-literal=password="${PASSWORD}"
+```
+
+```yaml
+auth:
+  existingSecret: tentris-auth
+```
+
+- If the secret does not have both keys, the pod does not start.
+- The user is created only on the first start, when the datastore is empty.
+- Changing the secret later does not change the password.
+- Turning authentication on for an existing datastore leaves you with no user to log in as.
+- Turn authentication on only with the secret; the configuration file should not be used.
+
+### License
+
+Without a license, Tentris runs under the non-commercial license.
+Create a secret with the key `tentris-license.toml`, then name it in `license.existingSecret`:
+
+```sh
+kubectl --namespace tentris create secret generic tentris-license --from-file=tentris-license.toml
+```
+
+```yaml
+license:
+  existingSecret: tentris-license
+```
+
+If the secret does not have that key, the pod does not start.
+
+### TLS
+
+Handling TLS at the ingress is usually simpler.
+For TLS in the pod itself, name a `kubernetes.io/tls` secret in `tls.existingSecret`:
+
+```sh
+kubectl --namespace tentris create secret tls tentris-tls --cert=tls.crt --key=tls.key
+```
+
+```yaml
+tls:
+  existingSecret: tentris-tls
+```
+
+### Storage
+
+A block storage that supports `fsGroup` is required (e.g., the standard disks of AWS, Google Cloud, or Azure).
+The pod runs without root and `fsGroup` lets the pod create its data folder on the volume.
+File shares such as NFS do not work, because they ignore `fsGroup`.
+
+Tentris keeps snapshots of its data.
+On XFS or btrfs, a snapshot takes almost no space, whereas, on ext4, a snapshot is a full copy.
+```yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: tentris-sc
+provisioner: ebs.csi.aws.com   # or pd.csi.storage.gke.io, disk.csi.azure.com, ...
+parameters:
+  csi.storage.k8s.io/fstype: xfs # use ext4, if xfs is not supported
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+reclaimPolicy: Retain
+```
+
+With `Retain`, deleting the PVC keeps the disk; the PersistentVolume and the disk need to be manually removed when the data is no longer needed.
+
+```yaml
+persistence:
+  storageClassName: tentris-sc
+  size: 100Gi
+```
+
+To grow the disk after the install, the size of the volume claim `data-tentris-0` (for a release named `tentris`) needs to be edited.
+Using `helm upgrade` does not work, because Kubernetes does not allow changes to a StatefulSet's volume claim template.
+
+### Resources
+
+The chart sets no resources by default.
+For example, the suggested resources for an instance of the Berlin SPARQL Benchmark (BSBM) with 100M triples are 32 GB of memory and a 150 GB disk (gp3 on AWS, or similar):
+
+```yaml
+resources:
+  requests:
+    memory: 32Gi
+  limits:
+    memory: 32Gi
+persistence:
+  storageClassName: tentris-sc
+  size: 150Gi
+```
+
+The number of cores (``resources.requests.cpu``) to be used needs to be adjusted according to the required number of concurrent reads (i.e., one CPU per read operation).
+
+### Ingress
+
+Many ingress controllers stop a request after 60 seconds and limit the size of request bodies.
+Their limits need to be raised to match the limits set in the config of Tentris.
+If Tentris serves HTTPS itself (`tls.existingSecret`), the ingress also needs to connect to it over HTTPS.
+
+## Loading data
+
+Tentris reads N-Triples, Turtle, N-Quads, TriG and RDF/XML.
+
+Send files over HTTP, through a port-forward or the ingress.
+Leave out `--user` if authentication is off.
+
+```sh
+kubectl --namespace tentris port-forward svc/tentris 9080:9080 &
+
+# Replace the default graph with a file.
+curl --fail-with-body --user "admin:${PASSWORD}" --request PUT \
+  --header 'Content-Type: text/turtle' --upload-file data.ttl \
+  'http://localhost:9080/graph-store?default'
+
+# Replace a named graph with a file.
+curl --fail-with-body --user "admin:${PASSWORD}" --request PUT \
+  --header 'Content-Type: application/n-triples' --upload-file dump.nt \
+  --url-query 'graph=http://example.org/dump' 'http://localhost:9080/graph-store'
+
+# Add a file with named graphs (N-Quads or TriG) to the dataset.
+curl --fail-with-body --user "admin:${PASSWORD}" --request POST \
+  --header 'Content-Type: application/n-quads' --upload-file dump.nq \
+  'http://localhost:9080/graph-store?dataset'
+
+# Let Tentris download a file itself. The pod must be able to reach the URL.
+curl --fail-with-body --user "admin:${PASSWORD}" \
+  --data-urlencode 'update=LOAD <https://example.org/dump.nt> INTO GRAPH <http://example.org/dump>' \
+  'http://localhost:9080/update'
+```

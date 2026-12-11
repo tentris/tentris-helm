@@ -1,0 +1,21 @@
+Tentris is starting as {{ include "tentris.fullname" . }} in namespace {{ .Release.Namespace }}.
+
+Open the web UI from your machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "tentris.fullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  {{ include "tentris.scheme" . }}://localhost:{{ .Values.service.port }}/ui
+
+Inside the cluster the SPARQL endpoint is {{ include "tentris.scheme" . }}://{{ include "tentris.fullname" . }}.{{ .Release.Namespace }}.svc:{{ .Values.service.port }}/sparql
+{{- with .Values.auth.existingSecret }}
+
+Authentication is on.
+The user from {{ . }} is created only when the datastore is new.
+{{- end }}
+{{- if not .Values.persistence.enabled }}
+
+WARNING: persistence is off, so all data is lost when the pod is deleted.
+{{- end }}
+{{- if not .Values.license.existingSecret }}
+
+No license is mounted, so Tentris runs under the non-commercial license.
+{{- end }}

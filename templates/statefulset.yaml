@@ -1,0 +1,202 @@
+{{- $port := 9080 }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "tentris.fullname" . }}
+  labels:
+    {{- include "tentris.labels" . | nindent 4 }}
+spec:
+  # Each replica would get its own empty datastore, and the Service would spread requests across them.
+  replicas: 1
+  # Kubernetes before 1.33 requires `serviceName`.
+  # It cannot be changed after install.
+  # StatefulSets usually name a headless Service to give each pod its own DNS name.
+  # A single pod does not need that and uses a non-headless (normal) Service.
+  serviceName: {{ include "tentris.fullname" . }}
+  selector:
+    matchLabels:
+      {{- include "tentris.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        # Restarts the pod when the config changes.
+        checksum/config: {{ .Values.config | default "" | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "tentris.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ include "tentris.serviceAccountName" . }}
+      # tentris does not talk to the Kubernetes API.
+      automountServiceAccountToken: false
+      # tentris does not use any of the env vars introduced by `enableServiceLinks`.
+      # Note: If enabled, the introduced env vars are prefixed with their corresponding service's name (tentris -> TENTRIS_).
+      #       If we end up enabling it, we need to ensure that they do not clash with the container's env vars.
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.initContainers }}
+      initContainers:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: tentris
+          image: {{ printf "%s:%s" .Values.image.repository (default (printf "v%s" .Chart.AppVersion) .Values.image.tag) }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          # The bind address is passed as an argument as it has higher prio than all other options.
+          args: [{{ printf "[::]:%d" $port | quote }}]
+          env:
+            # tentris only opens a datastore folder that it owns.
+            # Without root it cannot own the top folder (/data) of the volume.
+            # It creates this folder below it instead (/data/db).
+            - name: TENTRIS_DATASTORE_PATH
+              value: /data/db
+            # To avoid crash loops
+            - name: TENTRIS_DISCARD_INCOMPLETE_INIT
+              value: "true"
+            {{- include "tentris.authEnv" . | nindent 12 }}
+            {{- if .Values.tls.existingSecret }}
+            - name: TENTRIS_TLS_CERT
+              value: /tls/tls.crt
+            - name: TENTRIS_TLS_KEY
+              value: /tls/tls.key
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            # Named after the scheme, http or https.
+            # The probes and the Service refer to the port by this name.
+            - name: {{ include "tentris.scheme" . }}
+              containerPort: {{ $port }}
+              protocol: TCP
+          startupProbe:
+            {{- include "tentris.httpProbe" (dict "ctx" . "path" "/health/live" "settings" .Values.startupProbe) | nindent 12 }}
+          livenessProbe:
+            {{- include "tentris.httpProbe" (dict "ctx" . "path" "/health/live" "settings" .Values.livenessProbe) | nindent 12 }}
+          readinessProbe:
+            {{- include "tentris.httpProbe" (dict "ctx" . "path" "/health/ready" "settings" .Values.readinessProbe) | nindent 12 }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.securityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: config
+              mountPath: /config
+              readOnly: true
+            - name: logs
+              mountPath: /logs
+            # The entrypoint writes the merged config here, and the root filesystem is read-only.
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.auth.existingSecret }}
+            - name: auth
+              mountPath: /auth
+              readOnly: true
+            {{- end }}
+            {{- if .Values.tls.existingSecret }}
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            {{- end }}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+      volumes:
+        # The image expects the config and the license in the same directory.
+        - name: config
+          projected:
+            sources:
+              - configMap:
+                  name: {{ include "tentris.fullname" . }}
+              {{- if .Values.license.existingSecret }}
+              - secret:
+                  name: {{ .Values.license.existingSecret }}
+                  # Keeps the pod from starting when the Secret lacks this key, instead of running without a license.
+                  items:
+                    - key: tentris-license.toml
+                      path: tentris-license.toml
+                      # Tentris reads the license through its group (set by fsGroup)
+                      mode: 0440
+              {{- end }}
+        # Tentris keeps at most two debug log files of 1GiB each.
+        # Kubernetes evicts the pod if the folder grows past this limit.
+        - name: logs
+          emptyDir:
+            sizeLimit: 5Gi
+        - name: tmp
+          emptyDir: {}
+        {{- if .Values.auth.existingSecret }}
+        - name: auth
+          secret:
+            secretName: {{ .Values.auth.existingSecret }}
+            # Keeps the pod from starting when the Secret lacks this key, instead of creating a user with an empty password.
+            items:
+              - key: password
+                path: password
+                # Tentris reads the password through its group (set by fsGroup)
+                mode: 0440
+        {{- end }}
+        {{- if .Values.tls.existingSecret }}
+        - name: tls
+          secret:
+            secretName: {{ .Values.tls.existingSecret }}
+            # Tentris reads the key through its group (set by fsGroup)
+            defaultMode: 0440
+        {{- end }}
+        {{- if not .Values.persistence.enabled }}
+        - name: data
+          emptyDir: {}
+        {{- end }}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  {{- if .Values.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "tentris.selectorLabels" . | nindent 10 }}
+        {{- with .Values.persistence.annotations }}
+        annotations:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        {{- with .Values.persistence.storageClassName }}
+        storageClassName: {{ . }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}
+  {{- end }}
