@@ -1,9 +1,9 @@
 apiVersion: v2
 name: tentris
-description: Tentris, a disk-based RDF graph database with SPARQL endpoints.
+description: "Tentris: A high-performance, disk-based RDF graph database enabling graph analytics that were deemed computationally infeasible."
 type: application
 version: 0.1.0
-appVersion: "1.6.1"
+appVersion: "1.7.0"
 home: https://tentris.io
 sources:
   - https://github.com/tentris/tentris
