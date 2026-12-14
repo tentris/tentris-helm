@@ -5,9 +5,10 @@ Runs [Tentris](https://tentris.io) on Kubernetes: one pod with one disk.
 ## Install
 
 The chart is published to the OCI registry `oci://ghcr.io/tentris/charts/tentris`.
+The latest chart version is 0.1.2, which runs Tentris 1.7.0.
 
 ```sh
-helm install tentris oci://ghcr.io/tentris/charts/tentris --namespace tentris --create-namespace
+helm install tentris oci://ghcr.io/tentris/charts/tentris --version 0.1.2 --namespace tentris --create-namespace
 kubectl --namespace tentris port-forward svc/tentris 9080:9080
 ```
 
@@ -27,11 +28,11 @@ Some settings only take effect on the first start and need to be configured befo
 2. If needed, create the StorageClass ([Storage](#storage)).
 3. Create the Secrets ([Authentication](#authentication) and [License](#license)).
 4. Write all settings into a values file, and pass it with `-f` on every install and upgrade.
-   `helm show values oci://ghcr.io/tentris/charts/tentris` prints all settings with their defaults.
+   `helm show values oci://ghcr.io/tentris/charts/tentris --version 0.1.2` prints all settings with their defaults.
 5. Install with a fixed chart version, so that an upgrade does not pull a newer chart by surprise:
 
    ```sh
-   helm upgrade --install tentris oci://ghcr.io/tentris/charts/tentris --version <chart version> \
+   helm upgrade --install tentris oci://ghcr.io/tentris/charts/tentris --version 0.1.2 \
      --namespace tentris -f values.yaml
    ```
 
@@ -69,7 +70,8 @@ config: |
 The config file can be passed with `--set-file` on `install` and `upgrade`:
 
 ```sh
-helm upgrade --install tentris oci://ghcr.io/tentris/charts/tentris --namespace tentris --set-file config=tentris-config.toml
+helm upgrade --install tentris oci://ghcr.io/tentris/charts/tentris --version 0.1.2 --namespace tentris \
+  --set-file config=tentris-config.toml
 ```
 
 Notes:
