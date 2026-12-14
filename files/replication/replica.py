@@ -1,10 +1,12 @@
 import base64
+import http.server
 import json
 import os
 import re
 import shutil
 import signal
 import subprocess
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -20,6 +22,9 @@ STATE = "/data/replication.json"
 RUN = "/run/replication"
 LOCAL = os.environ.get("TENTRIS_LOCAL", "http://127.0.0.1:9090")
 CLOCK = re.compile(r"<urn:replication:at> (\d+)")
+READY_PORT = int(os.environ.get("READY_PORT", "9091"))
+MAX_AGE = int(os.environ.get("MAX_AGE_SECONDS", "8"))
+health = {"started": False, "clock": None}
 SELF = ("DELETE WHERE { GRAPH <urn:replica:state> { <urn:replica:self> <urn:replica:offset> ?o } } ; "
         "INSERT DATA { GRAPH <urn:replica:state> { <urn:replica:self> <urn:replica:offset> %d } }")
 
@@ -117,11 +122,40 @@ def bootstrap():
         % (info["log_offset"], t1 - t0, info["sent"], written, t2 - t1))
 
 
+class Checks(http.server.BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        pass
+
+    def do_GET(self):
+        if self.path == "/started":
+            ok = health["started"]
+        elif self.path == "/ready":
+            clock = health["clock"]
+            ok = clock is not None and int(time.time()) - clock <= MAX_AGE
+        else:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = b"ok\n" if ok else b"not yet\n"
+        self.send_response(200 if ok else 503)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def serve_checks():
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", READY_PORT), Checks)
+    server.daemon_threads = True
+    server.serve_forever()
+
+
 def stall(reason):
     log(reason + ", this replica stops serving until its pod restarts")
     state = read_state() or {}
     state["rebootstrap"] = True
     write_state(state)
+    health["clock"] = None
     try:
         os.remove(RUN + "/clock")
     except OSError:
@@ -145,6 +179,7 @@ def apply(update, params):
 
 def main():
     os.makedirs(RUN, exist_ok=True)
+    threading.Thread(target=serve_checks, daemon=True).start()
     state = read_state()
     if not state or state.get("rebootstrap") or not os.path.isdir(DB):
         while True:
@@ -156,6 +191,7 @@ def main():
                 time.sleep(5)
         state = read_state()
     open(RUN + "/started", "w").close()
+    health["started"] = True
 
     while True:
         try:
@@ -203,6 +239,7 @@ def main():
                         with open(RUN + "/clock.tmp", "w") as f:
                             f.write(m.group(1))
                         os.rename(RUN + "/clock.tmp", RUN + "/clock")
+                        health["clock"] = int(m.group(1))
                 elif "GraphStoreProtocol" in entry:
                     stall("a graph store protocol write at log byte %d cannot be replayed" % end)
                 offset = end

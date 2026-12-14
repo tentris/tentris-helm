@@ -22,7 +22,11 @@ metadata:
     # Restarts the pod when the config changes.
     checksum/config: {{ include "tentris.config" (dict "ctx" $c "role" .role) | sha256sum }}
     {{- if $replication }}
-    checksum/replication: {{ printf "%s%s%s" ($c.Files.Get "files/replication/source.py") ($c.Files.Get "files/replication/replica.py") ($c.Files.Get "files/replication/proxy.py") | sha256sum }}
+    {{- if $replica }}
+    checksum/replication: {{ printf "%s%s" ($c.Files.Get "files/replication/replica.py") ($c.Files.Get "files/replication/proxy.py") | sha256sum }}
+    {{- else }}
+    checksum/replication: {{ $c.Files.Get "files/replication/source.py" | sha256sum }}
+    {{- end }}
     {{- end }}
     {{- with $c.Values.podAnnotations }}
     {{- toYaml . | nindent 4 }}
@@ -101,17 +105,28 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: metadata.name
+        - name: READY_PORT
+          value: "9091"
+        # The probe runs every second and the Service needs about a second to follow,
+        # so the replica leaves the Service 2 seconds before its data reaches maxLagSeconds.
+        - name: MAX_AGE_SECONDS
+          value: {{ sub (int $c.Values.replication.maxLagSeconds) 2 | quote }}
         {{- include "tentris.replicationAuthEnv" $c | nindent 8 }}
+      ports:
+        - name: checks
+          containerPort: 9091
+          protocol: TCP
+      # HTTP probes run in the kubelet. An exec probe would start processes in the container every second.
       startupProbe:
-        exec:
-          command: ["test", "-e", "/run/replication/started"]
+        httpGet:
+          path: /started
+          port: checks
         periodSeconds: 1
         failureThreshold: 86400
       readinessProbe:
-        exec:
-          # The probe runs every second and the Service needs about a second to follow,
-          # so the replica leaves the Service 2 seconds before its data reaches maxLagSeconds.
-          command: ["sh", "-c", {{ printf "c=$(cat /run/replication/clock) && [ $(( $(date +%%s) - c )) -le %d ]" (sub (int $c.Values.replication.maxLagSeconds) 2) | quote }}]
+        httpGet:
+          path: /ready
+          port: checks
         periodSeconds: 1
         timeoutSeconds: 1
         failureThreshold: 1
