@@ -1,0 +1,14 @@
+{{- if and .Values.replication.enabled (gt (int .Values.replication.replicas) 1) }}
+# Keeps one replica serving while nodes are drained.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "tentris.replicaName" . }}
+  labels:
+    {{- include "tentris.replicaLabels" . | nindent 4 }}
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      {{- include "tentris.replicaSelectorLabels" . | nindent 6 }}
+{{- end }}

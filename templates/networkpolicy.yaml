@@ -1,0 +1,55 @@
+{{- if and .Values.networkPolicy.enabled .Values.replication.enabled }}
+# The primary accepts clients on 9080 from anywhere, and the replication port only from the replicas.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tentris.fullname" . }}-primary
+  labels:
+    {{- include "tentris.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tentris.selectorLabels" . | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - ports:
+        - port: 9080
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "tentris.replicaSelectorLabels" . | nindent 14 }}
+      ports:
+        - port: 9081
+---
+# The replicas reach DNS and the primary's replication port, and nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "tentris.replicaName" . }}
+  labels:
+    {{- include "tentris.replicaLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "tentris.replicaSelectorLabels" . | nindent 6 }}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "tentris.selectorLabels" . | nindent 14 }}
+      ports:
+        - port: 9081
+{{- end }}
