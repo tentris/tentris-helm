@@ -38,14 +38,14 @@ def source(path, timeout):
     return urllib.request.urlopen(req, timeout=timeout)
 
 
-def local(path, body, ctype, params=None):
+def local(path, body, ctype, params=None, timeout=30):
     q = ("?" + urllib.parse.urlencode(params, doseq=True)) if params else ""
     headers = {"Authorization": AUTH, "Content-Type": ctype}
     if path == "/sparql":
         headers["Accept"] = "text/csv"
     req = urllib.request.Request(LOCAL + path + q, data=body.encode(), method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.read().decode()
     except urllib.error.HTTPError as e:
         return e.code, ""
@@ -165,11 +165,15 @@ def stall(reason):
         log("waiting for a pod restart to bootstrap again (" + reason + ")")
 
 
-def apply(update, params):
+def apply(update, params, end=None):
     tries = 0
     while True:
-        status, _ = local("/update", update, "application/sparql-update", params)
+        t0 = time.time()
+        status, _ = local("/update", update, "application/sparql-update", params, timeout=3600)
+        took = time.time() - t0
         if status in (200, 204):
+            if took > 5:
+                log("update at log byte %s took %.1fs" % (end, took))
             return
         tries += 1
         if tries in (1, 10) or tries % 100 == 0:
@@ -230,10 +234,10 @@ def main():
                     params = {k: v for k, v in (("using-graph-uri", q["default_graph_iris"]),
                                                 ("using-named-graph-uri", q["named_graph_iris"])) if v}
                     if params:
-                        apply(q["query"], params)
-                        apply(SELF % end, None)
+                        apply(q["query"], params, end)
+                        apply(SELF % end, None, end)
                     else:
-                        apply(q["query"].rstrip().rstrip(";") + "\n;\n" + SELF % end, None)
+                        apply(q["query"].rstrip().rstrip(";") + "\n;\n" + SELF % end, None, end)
                     m = CLOCK.search(q["query"])
                     if m:
                         with open(RUN + "/clock.tmp", "w") as f:
