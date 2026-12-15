@@ -2,7 +2,6 @@ import base64
 import http.server
 import json
 import os
-import queue
 import re
 import shutil
 import signal
@@ -23,9 +22,6 @@ STATE = "/data/replication.json"
 RUN = "/run/replication"
 LOCAL = os.environ.get("TENTRIS_LOCAL", "http://127.0.0.1:9090")
 CLOCK = re.compile(r"<urn:replication:at> (\d+)")
-ALONE = re.compile(r"\bBASE\b|_:", re.IGNORECASE)
-GROUP_BYTES = 3 << 20
-GROUP_ENTRIES = 500
 READY_PORT = int(os.environ.get("READY_PORT", "9091"))
 MAX_AGE = int(os.environ.get("MAX_AGE_SECONDS", "8"))
 health = {"started": False, "clock": None}
@@ -222,101 +218,38 @@ def main():
     log("%s applying from log byte %d" % (NAME, offset))
 
     while True:
-        q = queue.Queue()
-        threading.Thread(target=read_log, args=(offset, state["base"], q), daemon=True).start()
-        failed = None
-        while failed is None:
-            items = [q.get()]
-            while len(items) < GROUP_ENTRIES:
-                try:
-                    items.append(q.get_nowait())
-                except queue.Empty:
-                    break
-            group, size = [], 0
-            for kind, end, text in items:
-                if kind == "error":
-                    failed = text
-                    break
-                if kind == "truncated":
-                    flush(group)
+        try:
+            stream = source("/log?from=%d&base=%s" % (offset, state["base"]), 20)
+            for raw in stream:
+                line = raw.decode().rstrip("\n")
+                if line == "HEARTBEAT":
+                    continue
+                if line == "TRUNCATED":
                     stall("the master's log no longer matches this replica")
+                end, _, text = line.partition("\t")
+                end = int(end)
                 entry = json.loads(text)
                 if "Query" in entry and entry["Query"]["target"] == "RdfStore":
-                    qq = entry["Query"]
-                    params = {k: v for k, v in (("using-graph-uri", qq["default_graph_iris"]),
-                                                ("using-named-graph-uri", qq["named_graph_iris"])) if v}
-                    body = qq["query"].rstrip().rstrip(";")
-                    if params or ALONE.search(body):
-                        flush(group)
-                        group, size = [], 0
-                        if params:
-                            apply(qq["query"], params, end)
-                            apply(SELF % end, None, end)
-                        else:
-                            apply(body + "\n;\n" + SELF % end, None, end)
-                        note_clock([body])
+                    q = entry["Query"]
+                    params = {k: v for k, v in (("using-graph-uri", q["default_graph_iris"]),
+                                                ("using-named-graph-uri", q["named_graph_iris"])) if v}
+                    if params:
+                        apply(q["query"], params, end)
+                        apply(SELF % end, None, end)
                     else:
-                        if group and size + len(body) > GROUP_BYTES:
-                            flush(group)
-                            group, size = [], 0
-                        group.append((end, body))
-                        size += len(body)
+                        apply(q["query"].rstrip().rstrip(";") + "\n;\n" + SELF % end, None, end)
+                    m = CLOCK.search(q["query"])
+                    if m:
+                        with open(RUN + "/clock.tmp", "w") as f:
+                            f.write(m.group(1))
+                        os.rename(RUN + "/clock.tmp", RUN + "/clock")
+                        health["clock"] = int(m.group(1))
                 elif "GraphStoreProtocol" in entry:
-                    flush(group)
                     stall("a graph store protocol write at log byte %d cannot be replayed" % end)
                 offset = end
-            flush(group)
-        log("following the master failed: %s, reconnecting" % failed)
-        time.sleep(1)
-
-
-def read_log(offset, base, q):
-    try:
-        stream = source("/log?from=%d&base=%s" % (offset, base), 20)
-        for raw in stream:
-            line = raw.decode().rstrip("\n")
-            if line == "HEARTBEAT":
-                continue
-            if line == "TRUNCATED":
-                q.put(("truncated", None, None))
-                return
-            end, _, text = line.partition("\t")
-            q.put(("entry", int(end), text))
-        q.put(("error", None, "the stream ended"))
-    except Exception as e:
-        q.put(("error", None, str(e)))
-
-
-def note_clock(bodies):
-    clocks = [int(m.group(1)) for b in bodies for m in [CLOCK.search(b)] if m]
-    if clocks:
-        with open(RUN + "/clock.tmp", "w") as f:
-            f.write(str(max(clocks)))
-        os.rename(RUN + "/clock.tmp", RUN + "/clock")
-        health["clock"] = max(clocks)
-
-
-def flush(group):
-    if not group:
-        return
-    last = group[-1][0]
-    update = "\n;\n".join(b for _, b in group) + "\n;\n" + SELF % last
-    while True:
-        t0 = time.time()
-        status, _ = local("/update", update, "application/sparql-update", None, timeout=3600)
-        took = time.time() - t0
-        if status in (200, 204):
-            if took > 5 or len(group) > 50:
-                log("applied %d updates (%.1f MB) up to log byte %d in %.1fs" % (len(group), len(update) / 2**20, last, took))
-            break
-        if isinstance(status, int) and 400 <= status < 500:
-            log("a group of %d updates was refused (%s), applying them one by one" % (len(group), status))
-            for end, body in group:
-                apply(body + "\n;\n" + SELF % end, None, end)
-            break
-        log("a group of %d updates failed (%s), retrying" % (len(group), status))
-        time.sleep(0.5)
-    note_clock([b for _, b in group])
+        except Exception as e:
+            log("following the master failed: %s, reconnecting" % e)
+            time.sleep(1)
 
 
 if __name__ == "__main__":
