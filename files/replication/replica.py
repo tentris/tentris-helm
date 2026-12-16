@@ -279,12 +279,25 @@ def cycle(items, offset):
             return
         parts = []
         if inserts:
-            parts.append("INSERT DATA {\n" + "\n".join(inserts) + "\n}")
+            parts.append("INSERT DATA {\n" + "\n".join(b for _, b in inserts) + "\n}")
         if clock is not None:
             parts.append("DELETE WHERE { <urn:replication:clock> <urn:replication:at> ?t } ; "
                          "INSERT DATA { <urn:replication:clock> <urn:replication:at> %d }" % clock)
         parts.append(SELF % done)
-        apply("\n;\n".join(parts), None, done)
+        update = "\n;\n".join(parts)
+        while True:
+            status, _ = local("/update", update, "application/sparql-update", None, timeout=3600)
+            if status in (200, 204):
+                break
+            if isinstance(status, int) and 400 <= status < 500:
+                log("a merged update of %d inserts was refused (%s), applying them one by one" % (len(inserts), status))
+                for end, body in inserts:
+                    apply("INSERT DATA {\n" + body + "\n}\n;\n" + SELF % end, None, end)
+                rest = parts[1:] if inserts else parts
+                apply("\n;\n".join(rest), None, done)
+                break
+            log("a merged update failed (%s), retrying" % status)
+            time.sleep(1)
         commits += 1
         offset_saved[0] = done
         if clock is not None:
@@ -311,10 +324,14 @@ def cycle(items, offset):
             if c:
                 clock = int(c.group(1))
             elif m:
-                if inserts and size + len(m.group(1)) > MERGE_BYTES:
-                    flush()
-                inserts.append(m.group(1))
-                size += len(m.group(1))
+                part = m.group(1).strip()
+                if part:
+                    if not part.endswith("."):
+                        part += " ."
+                    if inserts and size + len(part) > MERGE_BYTES:
+                        flush()
+                    inserts.append((end, part))
+                    size += len(part)
             else:
                 flush()
                 if params:
