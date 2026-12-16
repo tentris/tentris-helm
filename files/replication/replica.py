@@ -2,7 +2,6 @@ import base64
 import http.server
 import json
 import os
-import queue
 import re
 import shutil
 import signal
@@ -27,6 +26,7 @@ READY_PORT = int(os.environ.get("READY_PORT", "9091"))
 MAX_AGE = int(os.environ.get("MAX_AGE_SECONDS", "8"))
 INTERVAL = int(os.environ.get("REPLICATION_INTERVAL", "60"))
 MERGE_BYTES = int(os.environ.get("MERGE_BYTES", str(16 << 20)))
+READ_AHEAD = 4 * MERGE_BYTES
 INSERT_DATA = re.compile(r"\s*INSERT\s+DATA\s*\{(.*)\}\s*", re.DOTALL)
 ALONE = re.compile(r"\bBASE\b|\bPREFIX\b|_:", re.IGNORECASE)
 CLOCK_UPDATE = re.compile(r"\s*DELETE WHERE \{ <urn:replication:clock> <urn:replication:at> \?t \} ; "
@@ -225,25 +225,45 @@ def main():
     log("%s applying from log byte %d, every %ds" % (NAME, offset, INTERVAL))
 
     while True:
-        q = queue.Queue()
-        threading.Thread(target=read_log, args=(offset, state["base"], q), daemon=True).start()
+        buf = Buffer(READ_AHEAD)
+        threading.Thread(target=read_log, args=(offset, state["base"], buf), daemon=True).start()
         failed = None
         while failed is None:
             started = time.time()
-            items = []
-            while True:
-                try:
-                    items.append(q.get_nowait())
-                except queue.Empty:
-                    break
+            items, behind = buf.take()
             if items:
                 offset, failed = cycle(items, offset)
-            time.sleep(max(0.0, started + INTERVAL - time.time()))
+            if not behind:
+                time.sleep(max(0.0, started + INTERVAL - time.time()))
         log("following the master failed: %s, reconnecting" % failed)
         time.sleep(1)
 
 
-def read_log(offset, base, q):
+class Buffer:
+    """Holds the entries read ahead; the reader waits while it holds at least `limit` bytes."""
+
+    def __init__(self, limit):
+        self.cv = threading.Condition()
+        self.items = []
+        self.size = 0
+        self.limit = limit
+
+    def put(self, item, size=0):
+        with self.cv:
+            while self.size >= self.limit:
+                self.cv.wait()
+            self.items.append(item)
+            self.size += size
+
+    def take(self):
+        with self.cv:
+            items, full = self.items, self.size >= self.limit
+            self.items, self.size = [], 0
+            self.cv.notify_all()
+            return items, full
+
+
+def read_log(offset, base, buf):
     try:
         stream = source("/log?from=%d&base=%s" % (offset, base), 20)
         for raw in stream:
@@ -251,13 +271,13 @@ def read_log(offset, base, q):
             if line == "HEARTBEAT":
                 continue
             if line == "TRUNCATED":
-                q.put(("truncated", None, None))
+                buf.put(("truncated", None, None))
                 return
             end, _, text = line.partition("\t")
-            q.put(("entry", int(end), text))
-        q.put(("error", None, "the stream ended"))
+            buf.put(("entry", int(end), text), len(text))
+        buf.put(("error", None, "the stream ended"))
     except Exception as e:
-        q.put(("error", None, str(e)))
+        buf.put(("error", None, str(e)))
 
 
 def set_clock(value):
