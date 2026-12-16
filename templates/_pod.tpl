@@ -111,7 +111,7 @@ spec:
         - name: REPLICATION_INTERVAL
           value: {{ $c.Values.replication.intervalSeconds | quote }}
         - name: MERGE_BYTES
-          value: {{ div (int $c.Values.replication.requestBodyBytes) 2 | quote }}
+          value: {{ int $c.Values.replication.mergeBytes | quote }}
         # The probe runs every second and the Service needs about a second to follow,
         # so the replica leaves the Service 2 seconds before its data reaches maxLagSeconds.
         - name: MAX_AGE_SECONDS

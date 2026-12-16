@@ -52,8 +52,10 @@ replication:
   intervalSeconds: 60
   # A replica answers only while its data is at most this many seconds behind the primary.
   maxLagSeconds: 3600
-  # The request body limit of a replica's tentris, which bounds the update of one interval.
+  # The request body limit of a replica's tentris. It must accept the primary's largest update.
   requestBodyBytes: 536870912
+  # A replica merges the inserts of an interval into updates of at most this size.
+  mergeBytes: 16777216
 
 networkPolicy:
   # With replication: only the replicas reach the primary's replication port,

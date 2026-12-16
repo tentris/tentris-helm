@@ -5,6 +5,9 @@
 {{- if .Values.tls.existingSecret }}
 {{- fail "replication does not support tls.existingSecret yet: handle TLS at the ingress" }}
 {{- end }}
+{{- if gt (int .Values.replication.mergeBytes) (div (int .Values.replication.requestBodyBytes) 2) }}
+{{- fail "replication.mergeBytes must be at most half of replication.requestBodyBytes" }}
+{{- end }}
 {{- if le (int .Values.replication.maxLagSeconds) (add (int .Values.replication.intervalSeconds) 2) }}
 {{- fail "replication.maxLagSeconds must be larger than replication.intervalSeconds plus 2" }}
 {{- end }}

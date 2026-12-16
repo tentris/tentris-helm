@@ -309,6 +309,10 @@
         "requestBodyBytes": {
           "type": "integer",
           "minimum": 4194304
+        },
+        "mergeBytes": {
+          "type": "integer",
+          "minimum": 1048576
         }
       }
     },
