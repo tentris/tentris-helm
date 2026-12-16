@@ -90,7 +90,8 @@ spec:
     {{- end }}
     {{- if $replica }}
     # A sidecar that copies the primary's data before tentris starts (its startup probe holds tentris back),
-    # and then applies the primary's writes. It is ready while the data is at most maxLagSeconds old.
+    # and then applies the primary's writes once per intervalSeconds. It is ready while the data is at most
+    # maxLagSeconds old.
     - name: replicator
       image: {{ include "tentris.image" $c }}
       imagePullPolicy: {{ $c.Values.image.pullPolicy }}
@@ -107,6 +108,10 @@ spec:
               fieldPath: metadata.name
         - name: READY_PORT
           value: "9091"
+        - name: REPLICATION_INTERVAL
+          value: {{ $c.Values.replication.intervalSeconds | quote }}
+        - name: MERGE_BYTES
+          value: {{ div (int $c.Values.replication.requestBodyBytes) 2 | quote }}
         # The probe runs every second and the Service needs about a second to follow,
         # so the replica leaves the Service 2 seconds before its data reaches maxLagSeconds.
         - name: MAX_AGE_SECONDS

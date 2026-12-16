@@ -48,8 +48,12 @@ replication:
   # Needs auth.existingSecret; the primary never clears its transaction log while this is on.
   enabled: false
   replicas: 2
+  # A replica applies the primary's writes once per interval, the inserts of an interval as one update.
+  intervalSeconds: 60
   # A replica answers only while its data is at most this many seconds behind the primary.
-  maxLagSeconds: 10
+  maxLagSeconds: 3600
+  # The request body limit of a replica's tentris, which bounds the update of one interval.
+  requestBodyBytes: 536870912
 
 networkPolicy:
   # With replication: only the replicas reach the primary's replication port,

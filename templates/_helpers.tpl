@@ -107,16 +107,21 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 The config file of a role.
 With replication, the primary never clears its transaction log, because the replicas read it.
 So the chart sets serve.limit-snapshots to 0 in the primary's config.
+A replica applies a minute of the primary's inserts as one update, so its request body limit is raised.
 */}}
 {{- define "tentris.config" -}}
 {{- $config := .ctx.Values.config | default "" }}
-{{- if and .ctx.Values.replication.enabled (eq .role "primary") }}
+{{- if .ctx.Values.replication.enabled }}
 {{- $parsed := fromToml $config }}
 {{- if hasKey $parsed "Error" }}
 {{- fail (printf "config is not valid TOML: %s" (get $parsed "Error")) }}
 {{- end }}
 {{- $serve := get $parsed "serve" | default dict }}
+{{- if eq .role "primary" }}
 {{- $_ := set $serve "limit-snapshots" 0 }}
+{{- else }}
+{{- $_ := set $serve "limit-query-and-update-request-body-size" (int .ctx.Values.replication.requestBodyBytes) }}
+{{- end }}
 {{- $_ := set $parsed "serve" $serve }}
 {{- toToml $parsed }}
 {{- else }}

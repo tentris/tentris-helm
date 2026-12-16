@@ -301,6 +301,14 @@
         "maxLagSeconds": {
           "type": "integer",
           "minimum": 3
+        },
+        "intervalSeconds": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "requestBodyBytes": {
+          "type": "integer",
+          "minimum": 4194304
         }
       }
     },

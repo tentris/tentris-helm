@@ -5,6 +5,9 @@
 {{- if .Values.tls.existingSecret }}
 {{- fail "replication does not support tls.existingSecret yet: handle TLS at the ingress" }}
 {{- end }}
+{{- if le (int .Values.replication.maxLagSeconds) (add (int .Values.replication.intervalSeconds) 2) }}
+{{- fail "replication.maxLagSeconds must be larger than replication.intervalSeconds plus 2" }}
+{{- end }}
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:

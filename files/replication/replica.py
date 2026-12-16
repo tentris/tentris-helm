@@ -2,6 +2,7 @@ import base64
 import http.server
 import json
 import os
+import queue
 import re
 import shutil
 import signal
@@ -24,6 +25,12 @@ LOCAL = os.environ.get("TENTRIS_LOCAL", "http://127.0.0.1:9090")
 CLOCK = re.compile(r"<urn:replication:at> (\d+)")
 READY_PORT = int(os.environ.get("READY_PORT", "9091"))
 MAX_AGE = int(os.environ.get("MAX_AGE_SECONDS", "8"))
+INTERVAL = int(os.environ.get("REPLICATION_INTERVAL", "60"))
+MERGE_BYTES = int(os.environ.get("MERGE_BYTES", str(256 << 20)))
+INSERT_DATA = re.compile(r"\s*INSERT\s+DATA\s*\{(.*)\}\s*", re.DOTALL)
+ALONE = re.compile(r"\bBASE\b|\bPREFIX\b|_:", re.IGNORECASE)
+CLOCK_UPDATE = re.compile(r"\s*DELETE WHERE \{ <urn:replication:clock> <urn:replication:at> \?t \} ; "
+                          r"INSERT DATA \{ <urn:replication:clock> <urn:replication:at> (\d+) \}\s*")
 health = {"started": False, "clock": None}
 SELF = ("DELETE WHERE { GRAPH <urn:replica:state> { <urn:replica:self> <urn:replica:offset> ?o } } ; "
         "INSERT DATA { GRAPH <urn:replica:state> { <urn:replica:self> <urn:replica:offset> %d } }")
@@ -215,41 +222,121 @@ def main():
         apply(SELF % offset, None)
         state["fresh"] = False
         write_state(state)
-    log("%s applying from log byte %d" % (NAME, offset))
+    log("%s applying from log byte %d, every %ds" % (NAME, offset, INTERVAL))
 
     while True:
-        try:
-            stream = source("/log?from=%d&base=%s" % (offset, state["base"]), 20)
-            for raw in stream:
-                line = raw.decode().rstrip("\n")
-                if line == "HEARTBEAT":
-                    continue
-                if line == "TRUNCATED":
-                    stall("the master's log no longer matches this replica")
-                end, _, text = line.partition("\t")
-                end = int(end)
-                entry = json.loads(text)
-                if "Query" in entry and entry["Query"]["target"] == "RdfStore":
-                    q = entry["Query"]
-                    params = {k: v for k, v in (("using-graph-uri", q["default_graph_iris"]),
-                                                ("using-named-graph-uri", q["named_graph_iris"])) if v}
-                    if params:
-                        apply(q["query"], params, end)
-                        apply(SELF % end, None, end)
-                    else:
-                        apply(q["query"].rstrip().rstrip(";") + "\n;\n" + SELF % end, None, end)
-                    m = CLOCK.search(q["query"])
-                    if m:
-                        with open(RUN + "/clock.tmp", "w") as f:
-                            f.write(m.group(1))
-                        os.rename(RUN + "/clock.tmp", RUN + "/clock")
-                        health["clock"] = int(m.group(1))
-                elif "GraphStoreProtocol" in entry:
-                    stall("a graph store protocol write at log byte %d cannot be replayed" % end)
-                offset = end
-        except Exception as e:
-            log("following the master failed: %s, reconnecting" % e)
-            time.sleep(1)
+        q = queue.Queue()
+        threading.Thread(target=read_log, args=(offset, state["base"], q), daemon=True).start()
+        failed = None
+        while failed is None:
+            started = time.time()
+            items = []
+            while True:
+                try:
+                    items.append(q.get_nowait())
+                except queue.Empty:
+                    break
+            if items:
+                offset, failed = cycle(items, offset)
+            time.sleep(max(0.0, started + INTERVAL - time.time()))
+        log("following the master failed: %s, reconnecting" % failed)
+        time.sleep(1)
+
+
+def read_log(offset, base, q):
+    try:
+        stream = source("/log?from=%d&base=%s" % (offset, base), 20)
+        for raw in stream:
+            line = raw.decode().rstrip("\n")
+            if line == "HEARTBEAT":
+                continue
+            if line == "TRUNCATED":
+                q.put(("truncated", None, None))
+                return
+            end, _, text = line.partition("\t")
+            q.put(("entry", int(end), text))
+        q.put(("error", None, "the stream ended"))
+    except Exception as e:
+        q.put(("error", None, str(e)))
+
+
+def set_clock(value):
+    with open(RUN + "/clock.tmp", "w") as f:
+        f.write(str(value))
+    os.rename(RUN + "/clock.tmp", RUN + "/clock")
+    health["clock"] = value
+
+
+def cycle(items, offset):
+    """Applies the entries in order. Consecutive INSERT DATA become one INSERT DATA, clock updates only the newest."""
+    t0 = time.time()
+    inserts, size, clock, done, commits, applied = [], 0, None, offset, 0, 0
+    failed = None
+
+    def flush():
+        nonlocal inserts, size, clock, done, commits
+        if not inserts and clock is None and done == offset_saved[0]:
+            return
+        parts = []
+        if inserts:
+            parts.append("INSERT DATA {\n" + "\n".join(inserts) + "\n}")
+        if clock is not None:
+            parts.append("DELETE WHERE { <urn:replication:clock> <urn:replication:at> ?t } ; "
+                         "INSERT DATA { <urn:replication:clock> <urn:replication:at> %d }" % clock)
+        parts.append(SELF % done)
+        apply("\n;\n".join(parts), None, done)
+        commits += 1
+        offset_saved[0] = done
+        if clock is not None:
+            set_clock(clock)
+        inserts, size, clock = [], 0, None
+
+    offset_saved = [offset]
+    for kind, end, text in items:
+        if kind == "error":
+            failed = text
+            break
+        if kind == "truncated":
+            flush()
+            stall("the master's log no longer matches this replica")
+        entry = json.loads(text)
+        applied += 1
+        if "Query" in entry and entry["Query"]["target"] == "RdfStore":
+            qq = entry["Query"]
+            body = qq["query"]
+            params = {k: v for k, v in (("using-graph-uri", qq["default_graph_iris"]),
+                                        ("using-named-graph-uri", qq["named_graph_iris"])) if v}
+            c = None if params else CLOCK_UPDATE.fullmatch(body)
+            m = None if params or ALONE.search(body) else INSERT_DATA.fullmatch(body)
+            if c:
+                clock = int(c.group(1))
+            elif m:
+                if inserts and size + len(m.group(1)) > MERGE_BYTES:
+                    flush()
+                inserts.append(m.group(1))
+                size += len(m.group(1))
+            else:
+                flush()
+                if params:
+                    apply(body, params, end)
+                    apply(SELF % end, None, end)
+                else:
+                    apply(body.rstrip().rstrip(";") + "\n;\n" + SELF % end, None, end)
+                commits += 1
+                offset_saved[0] = end
+                n = CLOCK.search(body)
+                if n:
+                    set_clock(int(n.group(1)))
+        elif "GraphStoreProtocol" in entry:
+            flush()
+            stall("a graph store protocol write at log byte %d cannot be replayed" % end)
+        done = end
+    flush()
+    took = time.time() - t0
+    lag = (int(time.time()) - health["clock"]) if health["clock"] else None
+    log("cycle: %d log entries in %d transactions up to log byte %d in %.1fs, %s behind" % (
+        applied, commits, done, took, ("%ds" % lag) if lag is not None else "?"))
+    return done, failed
 
 
 if __name__ == "__main__":
