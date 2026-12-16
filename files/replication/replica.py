@@ -28,7 +28,7 @@ INTERVAL = int(os.environ.get("REPLICATION_INTERVAL", "60"))
 MERGE_BYTES = int(os.environ.get("MERGE_BYTES", str(16 << 20)))
 READ_AHEAD = 4 * MERGE_BYTES
 INSERT_DATA = re.compile(r"\s*INSERT\s+DATA\s*\{(.*)\}\s*", re.DOTALL)
-ALONE = re.compile(r"\bBASE\b|\bPREFIX\b|_:", re.IGNORECASE)
+ALONE = re.compile(r"_:")
 CLOCK_UPDATE = re.compile(r"\s*DELETE WHERE \{ <urn:replication:clock> <urn:replication:at> \?t \} ; "
                           r"INSERT DATA \{ <urn:replication:clock> <urn:replication:at> (\d+) \}\s*")
 health = {"started": False, "clock": None}

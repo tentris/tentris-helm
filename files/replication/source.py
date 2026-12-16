@@ -31,7 +31,7 @@ def clock():
         req = urllib.request.Request(LOCAL + "/update", data=body, method="POST",
                                      headers={"Authorization": AUTH, "Content-Type": "application/sparql-update"})
         try:
-            urllib.request.urlopen(req, timeout=5).read()
+            urllib.request.urlopen(req, timeout=600).read()
             if failing:
                 log("clock writes work again")
             failing = False
