@@ -205,12 +205,14 @@ networkPolicy:
 - Writes go to the Service `<fullname>`, the primary. Reads can go to the Service `<fullname>-ro`, the replicas.
   A replica refuses writes with 403 and answers with the headers `X-Tentris-Role`, `X-Tentris-Pod` and
   `X-Tentris-Lag`, the seconds its data is behind the primary.
-- A sidecar of the primary streams the transaction log and writes a clock into the primary every second.
-  On its first start, a replica copies the primary's latest snapshot and log. Then it applies the new log entries
+- A sidecar of the primary streams the transaction log, with a mark at least every second that tells up to which
+  byte the log was complete at which time. On its first start, a replica copies the primary's latest snapshot and
+  log. Then it applies the new log entries
   once every `replication.intervalSeconds`, the inserts of an interval merged into updates of at most
   `replication.mergeBytes`. Each update also stores the log position, so a restarted replica continues where it
   stopped.
-- A replica gets reads only while its data is at most `replication.maxLagSeconds` behind the primary.
+- A replica gets reads only while its data is at most `replication.maxLagSeconds` behind the primary, measured by
+  the newest mark that it has applied.
 - Replication needs `auth.existingSecret`, and does not work with TLS inside the pod.
 - The primary keeps its whole transaction log while replication is on, so the log grows with every write, and a
   new replica replays it from the primary's last snapshot. Size the volumes for that.
