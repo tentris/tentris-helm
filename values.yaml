@@ -40,6 +40,28 @@ persistence:
   size: 10Gi
   annotations: {}
 
+# --- Replication (prototype) ---
+
+replication:
+  # Runs read-only replicas next to the primary (the StatefulSet <fullname>-ro).
+  # Writes go to the Service <fullname>, reads can go to the Service <fullname>-ro.
+  # Needs auth.existingSecret; the primary never clears its transaction log while this is on.
+  enabled: false
+  replicas: 2
+  # A replica applies the primary's writes once per interval, the inserts of an interval as one update.
+  intervalSeconds: 60
+  # A replica answers only while its data is at most this many seconds behind the primary.
+  maxLagSeconds: 3600
+  # The request body limit of a replica's tentris. It must accept the primary's largest update.
+  requestBodyBytes: 536870912
+  # A replica merges the inserts of an interval into updates of at most this size.
+  mergeBytes: 134217728
+
+networkPolicy:
+  # With replication: only the replicas reach the primary's replication port,
+  # and the replicas reach only the primary and DNS.
+  enabled: false
+
 # --- Service ---
 
 service:
