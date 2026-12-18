@@ -11,7 +11,6 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-import zlib
 
 SOURCE = os.environ["REPLICATION_SOURCE"]
 AUTH = "Basic " + base64.b64encode(
@@ -21,7 +20,6 @@ DATA, DB, STAGING, OLD = "/data", "/data/db", "/data/staging", "/data/old"
 STATE = "/data/replication.json"
 RUN = "/run/replication"
 LOCAL = os.environ.get("TENTRIS_LOCAL", "http://127.0.0.1:9090")
-CLOCK = re.compile(r"<urn:replication:at> (\d+)")
 READY_PORT = int(os.environ.get("READY_PORT", "9091"))
 MAX_AGE = int(os.environ.get("MAX_AGE_SECONDS", "8"))
 INTERVAL = int(os.environ.get("REPLICATION_INTERVAL", "60"))
@@ -29,8 +27,6 @@ MERGE_BYTES = int(os.environ.get("MERGE_BYTES", str(128 << 20)))
 READ_AHEAD = 4 * MERGE_BYTES
 INSERT_DATA = re.compile(r"\s*INSERT\s+DATA\s*\{(.*)\}\s*", re.DOTALL)
 ALONE = re.compile(r"_:")
-CLOCK_UPDATE = re.compile(r"\s*DELETE WHERE \{ <urn:replication:clock> <urn:replication:at> \?t \} ; "
-                          r"INSERT DATA \{ <urn:replication:clock> <urn:replication:at> (\d+) \}\s*")
 health = {"started": False, "clock": None}
 SELF = ("DELETE WHERE { GRAPH <urn:replica:state> { <urn:replica:self> <urn:replica:offset> ?o } } ; "
         "INSERT DATA { GRAPH <urn:replica:state> { <urn:replica:self> <urn:replica:offset> %d } }")
@@ -86,6 +82,17 @@ def take(stream, n):
     return bytes(buf)
 
 
+def copy_into(stream, fd, off, n):
+    buf = memoryview(bytearray(8 << 20))
+    while n > 0:
+        k = stream.readinto(buf[:min(n, len(buf))])
+        if not k:
+            raise IOError("the bootstrap stream ended early")
+        os.pwrite(fd, buf[:k], off)
+        off += k
+        n -= k
+
+
 def bootstrap():
     t0 = time.time()
     for path in (STAGING, OLD):
@@ -104,10 +111,9 @@ def bootstrap():
         elif t == "f":
             fd = os.open(os.path.join(STAGING, h["p"]), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             size = h["s"]
-        elif t == "c":
-            data = zlib.decompress(take(stream, h["n"]))
-            os.pwrite(fd, data, h["o"])
-            written += len(data)
+        elif t == "r":
+            copy_into(stream, fd, h["o"], h["n"])
+            written += h["n"]
         elif t == "e":
             os.ftruncate(fd, size)
             os.close(fd)
@@ -125,8 +131,8 @@ def bootstrap():
         shutil.rmtree(OLD)
     os.rename(STAGING, DB)
     write_state({"base": info["base"], "offset": info["log_offset"], "fresh": True})
-    log("bootstrapped at log byte %d: copy %.1fs (%d bytes sent, %d written), rebuild %.1fs"
-        % (info["log_offset"], t1 - t0, info["sent"], written, t2 - t1))
+    log("bootstrapped at log byte %d: copy %.1fs (%d bytes, %.0f MB/s), rebuild %.1fs"
+        % (info["log_offset"], t1 - t0, written, written / max(t1 - t0, 0.001) / 1e6, t2 - t1))
 
 
 class Checks(http.server.BaseHTTPRequestHandler):
@@ -234,7 +240,8 @@ def main():
             if items:
                 offset, failed = cycle(items, offset)
             if not behind:
-                time.sleep(max(0.0, started + INTERVAL - time.time()))
+                wait = INTERVAL if health["clock"] is not None else 1
+                time.sleep(max(0.0, started + wait - time.time()))
         log("following the master failed: %s, reconnecting" % failed)
         time.sleep(1)
 
@@ -268,7 +275,9 @@ def read_log(offset, base, buf):
         stream = source("/log?from=%d&base=%s" % (offset, base), 20)
         for raw in stream:
             line = raw.decode().rstrip("\n")
-            if line == "HEARTBEAT":
+            if line.startswith("MARK\t"):
+                _, upto, seen = line.split("\t")
+                buf.put(("mark", int(upto), float(seen)))
                 continue
             if line == "TRUNCATED":
                 buf.put(("truncated", None, None))
@@ -288,21 +297,19 @@ def set_clock(value):
 
 
 def cycle(items, offset):
-    """Applies the entries in order. Consecutive INSERT DATA become one INSERT DATA, clock updates only the newest."""
+    """Applies the entries in order. Consecutive INSERT DATA become one INSERT DATA."""
     t0 = time.time()
-    inserts, size, clock, done, commits, applied = [], 0, None, offset, 0, 0
+    inserts, size, done, commits, applied = [], 0, offset, 0, 0
+    mark = None
     failed = None
 
     def flush():
-        nonlocal inserts, size, clock, done, commits
-        if not inserts and clock is None and done == offset_saved[0]:
+        nonlocal inserts, size, done, commits
+        if not inserts and done == offset_saved[0]:
             return
         parts = []
         if inserts:
             parts.append("INSERT DATA {\n" + "\n".join(b for _, b in inserts) + "\n}")
-        if clock is not None:
-            parts.append("DELETE WHERE { <urn:replication:clock> <urn:replication:at> ?t } ; "
-                         "INSERT DATA { <urn:replication:clock> <urn:replication:at> %d }" % clock)
         parts.append(SELF % done)
         update = "\n;\n".join(parts)
         while True:
@@ -320,15 +327,16 @@ def cycle(items, offset):
             time.sleep(1)
         commits += 1
         offset_saved[0] = done
-        if clock is not None:
-            set_clock(clock)
-        inserts, size, clock = [], 0, None
+        inserts, size = [], 0
 
     offset_saved = [offset]
     for kind, end, text in items:
         if kind == "error":
             failed = text
             break
+        if kind == "mark":
+            mark = (end, text)
+            continue
         if kind == "truncated":
             flush()
             stall("the master's log no longer matches this replica")
@@ -339,11 +347,8 @@ def cycle(items, offset):
             body = qq["query"]
             params = {k: v for k, v in (("using-graph-uri", qq["default_graph_iris"]),
                                         ("using-named-graph-uri", qq["named_graph_iris"])) if v}
-            c = None if params else CLOCK_UPDATE.fullmatch(body)
             m = None if params or ALONE.search(body) else INSERT_DATA.fullmatch(body)
-            if c:
-                clock = int(c.group(1))
-            elif m:
+            if m:
                 part = m.group(1).strip()
                 if part:
                     if not part.endswith("."):
@@ -361,14 +366,13 @@ def cycle(items, offset):
                     apply(body.rstrip().rstrip(";") + "\n;\n" + SELF % end, None, end)
                 commits += 1
                 offset_saved[0] = end
-                n = CLOCK.search(body)
-                if n:
-                    set_clock(int(n.group(1)))
         elif "GraphStoreProtocol" in entry:
             flush()
             stall("a graph store protocol write at log byte %d cannot be replayed" % end)
         done = end
     flush()
+    if mark is not None and mark[0] <= done:
+        set_clock(int(mark[1]))
     took = time.time() - t0
     lag = (int(time.time()) - health["clock"]) if health["clock"] else None
     log("cycle: %d log entries in %d transactions up to log byte %d in %.1fs, %s behind" % (

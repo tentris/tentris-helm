@@ -5,41 +5,17 @@ import json
 import os
 import signal
 import stat
-import threading
 import time
-import urllib.request
-import zlib
 
 DS = "/data/db"
 LOG = os.path.join(DS, "transaction-log")
 AUTH = "Basic " + base64.b64encode(
     ("%s:%s" % (os.environ["TENTRIS_USERNAME"], os.environ["TENTRIS_PASSWORD"])).encode()).decode()
 PORT = int(os.environ.get("REPLICATION_PORT", "9081"))
-LOCAL = os.environ.get("TENTRIS_LOCAL", "http://127.0.0.1:9080")
 
 
 def log(msg):
     print(time.strftime("%H:%M:%S ", time.gmtime()) + msg, flush=True)
-
-
-def clock():
-    failing = False
-    while True:
-        t = int(time.time())
-        body = ("DELETE WHERE { <urn:replication:clock> <urn:replication:at> ?t } ; "
-                "INSERT DATA { <urn:replication:clock> <urn:replication:at> %d }" % t).encode()
-        req = urllib.request.Request(LOCAL + "/update", data=body, method="POST",
-                                     headers={"Authorization": AUTH, "Content-Type": "application/sparql-update"})
-        try:
-            urllib.request.urlopen(req, timeout=600).read()
-            if failing:
-                log("clock writes work again")
-            failing = False
-        except Exception as e:
-            if not failing:
-                log("clock write failed: %s" % e)
-            failing = True
-        time.sleep(max(0.0, t + 1 - time.time()))
 
 
 def base_of(fd):
@@ -109,13 +85,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if start >= size:
                         break
                     end = min(os.lseek(fd, start, os.SEEK_HOLE), size)
-                    while start < end:
-                        chunk = os.pread(fd, min(end - start, 4 << 20), start)
-                        if chunk.count(0) != len(chunk):
-                            packed = zlib.compress(chunk, 1)
-                            self.put({"t": "c", "o": start, "n": len(packed)}, packed)
-                            sent += len(packed)
-                        start += len(chunk)
+                    self.put({"t": "r", "o": start, "n": end - start})
+                    pos = start
+                    while pos < end:
+                        n = os.sendfile(self.connection.fileno(), fd, pos, end - pos)
+                        if n == 0:
+                            raise BrokenPipeError("sendfile sent nothing")
+                        pos += n
+                    sent += end - start
                     off = end
                 if rel == "transaction-log":
                     tail = os.pread(fd, min(size, 1 << 20), max(0, size - (1 << 20)))
@@ -137,8 +114,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         fd = os.open(LOG, os.O_RDONLY)
         log("follower %s from log byte %d" % (self.client_address[0], off))
         try:
-            last = time.time()
+            last = 0.0
             while True:
+                seen = time.time()
                 size = os.fstat(fd).st_size
                 if size < off or base_of(fd) != base or os.stat(LOG).st_ino != os.fstat(fd).st_ino:
                     self.wfile.write(b"TRUNCATED\n")
@@ -156,13 +134,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         start = nl + 1
                     if out:
                         self.wfile.write(b"".join(out))
-                        self.wfile.flush()
-                        last = time.time()
                     off += start
-                if time.time() - last > 5:
-                    self.wfile.write(b"HEARTBEAT\n")
+                    if out:
+                        self.wfile.write(b"MARK\t%d\t%.3f\n" % (off, seen))
+                        self.wfile.flush()
+                        last = seen
+                if seen - last >= 1:
+                    self.wfile.write(b"MARK\t%d\t%.3f\n" % (off, seen))
                     self.wfile.flush()
-                    last = time.time()
+                    last = seen
                 time.sleep(0.1)
         finally:
             os.close(fd)
@@ -171,7 +151,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 if __name__ == "__main__":
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    threading.Thread(target=clock, daemon=True).start()
     server = http.server.ThreadingHTTPServer(("", PORT), Handler)
     server.daemon_threads = True
     log("serving replication on port %d" % PORT)
