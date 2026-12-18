@@ -216,6 +216,9 @@ networkPolicy:
 - Replication needs `auth.existingSecret`, and does not work with TLS inside the pod.
 - The primary keeps its whole transaction log while replication is on, so the log grows with every write, and a
   new replica replays it from the primary's last snapshot. Size the volumes for that.
+- A new replica copies the latest snapshot and replays each log entry written since then, one update at a time.
+  Load a large dataset with `tentris load` while the primary is stopped, before replicas are added: the load ends
+  with a snapshot, so a new replica starts with almost nothing to replay.
 - Replicas replay SPARQL updates. A Graph Store Protocol write on the primary stops each replica until its pod
   restarts and copies the primary again. A `LOAD` makes each replica download the URL itself, which
   `networkPolicy.enabled` does not allow. Inserts with blank nodes are applied one update at a time.
