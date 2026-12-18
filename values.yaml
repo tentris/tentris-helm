@@ -55,7 +55,7 @@ replication:
   # The request body limit of a replica's tentris. It must accept the primary's largest update.
   requestBodyBytes: 536870912
   # A replica merges the inserts of an interval into updates of at most this size.
-  mergeBytes: 16777216
+  mergeBytes: 134217728
 
 networkPolicy:
   # With replication: only the replicas reach the primary's replication port,
