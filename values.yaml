@@ -25,7 +25,7 @@ license:
 # Read-only replicas in the StatefulSet and Service <fullname>-ro, see "Read-only replicas" in the README.
 replication:
   enabled: false
-  replicas: 2
+  replicas: 0
   # A replica applies the primary's writes once per interval.
   intervalSeconds: 60
   # A replica gets reads only while its data is at most this many seconds behind the primary.
