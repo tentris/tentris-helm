@@ -75,16 +75,8 @@ httpGet:
 {{- end }}
 {{- end }}
 
-{{/*
-The replicas run in their own StatefulSet, named after the release with the suffix -ro.
-Their name label differs from the primary's, so the primary's StatefulSet and Service never select them.
-*/}}
 {{- define "tentris.replicaName" -}}
-{{- $name := printf "%s-ro" (include "tentris.fullname" .) }}
-{{- if gt (len $name) 52 }}
-{{- fail (printf "The name %q has %d characters, but a StatefulSet name can have at most 52. Use a shorter release name or fullnameOverride." $name (len $name)) }}
-{{- end }}
-{{- $name }}
+{{- printf "%s-ro" (include "tentris.fullname" .) }}
 {{- end }}
 
 {{- define "tentris.replicaSelectorLabels" -}}
@@ -92,27 +84,6 @@ app.kubernetes.io/name: {{ include "tentris.name" . }}-replica
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
-{{- define "tentris.replicaLabels" -}}
-helm.sh/chart: {{ include "tentris.chart" . }}
-{{ include "tentris.replicaSelectorLabels" . }}
-app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
-app.kubernetes.io/managed-by: {{ .Release.Service }}
-{{- end }}
-
-{{- define "tentris.replicationImage" -}}
-{{- printf "%s:%s" .Values.replication.image.repository .Values.replication.image.tag }}
-{{- end }}
-
-{{- define "tentris.image" -}}
-{{- printf "%s:%s" .Values.image.repository (default (printf "v%s" .Chart.AppVersion) .Values.image.tag) }}
-{{- end }}
-
-{{/*
-The config file of a role.
-With replication, the primary never clears its transaction log, because the replicas read it.
-So the chart sets serve.limit-snapshots to 0 in the primary's config.
-A replica applies a minute of the primary's inserts as one update, so its request body limit is raised.
-*/}}
 {{- define "tentris.config" -}}
 {{- $config := .ctx.Values.config | default "" }}
 {{- if .ctx.Values.replication.enabled }}
@@ -124,7 +95,7 @@ A replica applies a minute of the primary's inserts as one update, so its reques
 {{- if eq .role "primary" }}
 {{- $_ := set $serve "limit-snapshots" 0 }}
 {{- else }}
-{{- $_ := set $serve "limit-query-and-update-request-body-size" (int .ctx.Values.replication.requestBodyBytes) }}
+{{- $_ := set $serve "limit-query-and-update-request-body-size" "unlimited" }}
 {{- $_ := set $serve "auto-repair" true }}
 {{- end }}
 {{- $_ := set $parsed "serve" $serve }}

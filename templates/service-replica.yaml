@@ -1,11 +1,19 @@
 {{- if .Values.replication.enabled }}
-# The read-only endpoint: it spreads requests over the replicas whose data is fresh enough.
+{{- if not .Values.auth.existingSecret }}
+{{- fail "replication needs auth.existingSecret" }}
+{{- end }}
+{{- if .Values.tls.existingSecret }}
+{{- fail "replication does not work with tls.existingSecret" }}
+{{- end }}
+{{- if le (int .Values.replication.maxLagSeconds) (add (int .Values.replication.intervalSeconds) 2) }}
+{{- fail "replication.maxLagSeconds must be larger than replication.intervalSeconds plus 2" }}
+{{- end }}
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ include "tentris.replicaName" . }}
   labels:
-    {{- include "tentris.replicaLabels" . | nindent 4 }}
+    {{- include "tentris.labels" . | nindent 4 }}
   {{- with .Values.service.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
@@ -20,7 +28,6 @@ spec:
   selector:
     {{- include "tentris.replicaSelectorLabels" . | nindent 4 }}
 ---
-# The primary's transaction log and copies of its data, for the replicas only.
 apiVersion: v1
 kind: Service
 metadata:
@@ -32,8 +39,7 @@ spec:
   ports:
     - name: replication
       port: 9081
-      # A number, not the port's name: the AWS VPC CNI network policy agent maps a Service to the policy only by port number.
-      targetPort: 9081
+      targetPort: replication
       protocol: TCP
   selector:
     {{- include "tentris.selectorLabels" . | nindent 4 }}

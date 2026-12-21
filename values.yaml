@@ -22,6 +22,23 @@ license:
   # Name of a Secret with the key tentris-license.toml.
   existingSecret: ""
 
+# Read-only replicas in the StatefulSet and Service <fullname>-ro, see "Read-only replicas" in the README.
+replication:
+  enabled: false
+  replicas: 2
+  # A replica applies the primary's writes once per interval.
+  intervalSeconds: 60
+  # A replica gets reads only while its data is at most this many seconds behind the primary.
+  maxLagSeconds: 3600
+  # A replica merges the inserts of an interval into updates of at most this size.
+  mergeBytes: 134217728
+  # How long a replica's tentris may take on its first start to rebuild its copy of the primary.
+  repairTimeoutSeconds: 3600
+  image:
+    repository: ghcr.io/tentris/tentris-replica
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+
 # TLS inside the pod.
 # Terminating TLS at the ingress is usually simpler.
 tls:
@@ -39,35 +56,6 @@ persistence:
   # A Kubernetes quantity, for example 10Gi or 100G (not 10GB).
   size: 10Gi
   annotations: {}
-
-# --- Replication (prototype) ---
-
-replication:
-  # Runs read-only replicas next to the primary (the StatefulSet <fullname>-ro).
-  # Writes go to the Service <fullname>, reads can go to the Service <fullname>-ro.
-  # Needs auth.existingSecret; the primary never clears its transaction log while this is on.
-  enabled: false
-  replicas: 2
-  # A replica applies the primary's writes once per interval, the inserts of an interval as one update.
-  intervalSeconds: 60
-  # A replica answers only while its data is at most this many seconds behind the primary.
-  maxLagSeconds: 3600
-  # The request body limit of a replica's tentris. It must accept the primary's largest update.
-  requestBodyBytes: 536870912
-  # A replica merges the inserts of an interval into updates of at most this size.
-  mergeBytes: 134217728
-  # How long a replica's tentris may take on its first start to rebuild its datastore from the copied snapshot and log.
-  repairTimeoutSeconds: 3600
-  # The sidecars of the primary and the replicas (tentris-replica source, follow and proxy).
-  image:
-    repository: ghcr.io/tentris/tentris-replica
-    tag: "0.1.0"
-    pullPolicy: IfNotPresent
-
-networkPolicy:
-  # With replication: only the replicas reach the primary's replication port,
-  # and the replicas reach only the primary and DNS.
-  enabled: false
 
 # --- Service ---
 

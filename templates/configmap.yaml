@@ -14,7 +14,7 @@ kind: ConfigMap
 metadata:
   name: {{ include "tentris.replicaName" . }}
   labels:
-    {{- include "tentris.replicaLabels" . | nindent 4 }}
+    {{- include "tentris.labels" . | nindent 4 }}
 data:
   tentris-server-config.toml: {{ include "tentris.config" (dict "ctx" . "role" "replica") | quote }}
 {{- end }}

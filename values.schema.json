@@ -151,7 +151,6 @@
         "replicas": { "type": "integer", "minimum": 0 },
         "intervalSeconds": { "type": "integer", "minimum": 1 },
         "maxLagSeconds": { "type": "integer", "minimum": 3 },
-        "requestBodyBytes": { "type": "integer", "minimum": 4194304 },
         "mergeBytes": { "type": "integer", "minimum": 1048576 },
         "repairTimeoutSeconds": { "type": "integer", "minimum": 60 },
         "image": {
@@ -164,13 +163,6 @@
             "pullPolicy": { "type": "string", "enum": ["Always", "IfNotPresent", "Never"] }
           }
         }
-      }
-    },
-    "networkPolicy": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "enabled": { "type": "boolean" }
       }
     }
   }
