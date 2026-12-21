@@ -56,6 +56,13 @@ replication:
   requestBodyBytes: 536870912
   # A replica merges the inserts of an interval into updates of at most this size.
   mergeBytes: 134217728
+  # How long a replica's tentris may take on its first start to rebuild its datastore from the copied snapshot and log.
+  repairTimeoutSeconds: 3600
+  # The sidecars of the primary and the replicas (tentris-replica source, follow and proxy).
+  image:
+    repository: ghcr.io/tentris/tentris-replica
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
 
 networkPolicy:
   # With replication: only the replicas reach the primary's replication port,

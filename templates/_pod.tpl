@@ -3,11 +3,13 @@ The pod template of the primary (role "primary") and of the replicas (role "repl
 It takes a dict, because a helper receives only one argument: ctx is the chart context.
 
 The primary serves reads and writes on port 9080. With replication, its sidecar replication-source
-serves the transaction log on port 9081 and writes a clock into the data every second.
+(tentris-replica source) serves the snapshot and the transaction log on port 9081.
 
-A replica's Tentris listens only on 127.0.0.1:9090. Its sidecar replicator copies the primary's data
-before Tentris starts, then applies every write of the primary in order. The container proxy serves
-port 9080: it passes reads, refuses writes, and names the replica and its lag in response headers.
+A replica's Tentris listens only on 127.0.0.1:9090. Its sidecar replicator (tentris-replica follow)
+copies the primary's snapshot and log before Tentris starts, and Tentris rebuilds its datastore from
+them on its first start. Then the replicator applies every write of the primary in order. The
+container proxy (tentris-replica proxy) serves port 9080: it passes reads, refuses writes, and names
+the replica and its lag in response headers.
 */}}
 {{- define "tentris.podTemplate" -}}
 {{- $c := .ctx }}
@@ -21,13 +23,6 @@ metadata:
   annotations:
     # Restarts the pod when the config changes.
     checksum/config: {{ include "tentris.config" (dict "ctx" $c "role" .role) | sha256sum }}
-    {{- if $replication }}
-    {{- if $replica }}
-    checksum/replication: {{ printf "%s%s" ($c.Files.Get "files/replication/replica.py") ($c.Files.Get "files/replication/proxy.py") | sha256sum }}
-    {{- else }}
-    checksum/replication: {{ $c.Files.Get "files/replication/source.py" | sha256sum }}
-    {{- end }}
-    {{- end }}
     {{- with $c.Values.podAnnotations }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
@@ -62,15 +57,13 @@ spec:
     {{- if and $replication (not $replica) }}
     # A sidecar: Kubernetes starts it before tentris and stops it after tentris.
     - name: replication-source
-      image: {{ include "tentris.image" $c }}
-      imagePullPolicy: {{ $c.Values.image.pullPolicy }}
+      image: {{ include "tentris.replicationImage" $c }}
+      imagePullPolicy: {{ $c.Values.replication.image.pullPolicy }}
       restartPolicy: Always
-      command: ["python3", "-u", "/replication/source.py"]
+      args: ["source"]
       env:
         - name: REPLICATION_PORT
           value: {{ $replicationPort | quote }}
-        - name: TENTRIS_LOCAL
-          value: {{ printf "http://127.0.0.1:%d" $port | quote }}
         {{- include "tentris.replicationAuthEnv" $c | nindent 8 }}
       ports:
         - name: replication
@@ -84,19 +77,16 @@ spec:
         - name: data
           mountPath: /data
           readOnly: true
-        - name: replication
-          mountPath: /replication
-          readOnly: true
     {{- end }}
     {{- if $replica }}
     # A sidecar that copies the primary's data before tentris starts (its startup probe holds tentris back),
     # and then applies the primary's writes once per intervalSeconds. It is ready while the data is at most
     # maxLagSeconds old.
     - name: replicator
-      image: {{ include "tentris.image" $c }}
-      imagePullPolicy: {{ $c.Values.image.pullPolicy }}
+      image: {{ include "tentris.replicationImage" $c }}
+      imagePullPolicy: {{ $c.Values.replication.image.pullPolicy }}
       restartPolicy: Always
-      command: ["python3", "-u", "/replication/replica.py"]
+      args: ["follow"]
       env:
         - name: REPLICATION_SOURCE
           value: {{ printf "http://%s-replication.%s.svc:%d" (include "tentris.fullname" $c) $c.Release.Namespace $replicationPort | quote }}
@@ -142,9 +132,6 @@ spec:
       volumeMounts:
         - name: data
           mountPath: /data
-        - name: replication
-          mountPath: /replication
-          readOnly: true
         - name: replication-run
           mountPath: /run/replication
     {{- end }}
@@ -190,7 +177,13 @@ spec:
           containerPort: {{ $port }}
           protocol: TCP
       startupProbe:
+        {{- if $replica }}
+        # On its first start, a replica's tentris rebuilds its datastore from the copied snapshot and log.
+        {{- $repair := dict "failureThreshold" (div (int $c.Values.replication.repairTimeoutSeconds) (int $c.Values.startupProbe.periodSeconds)) }}
+        {{- include "tentris.httpProbe" (dict "ctx" $c "path" "/health/live" "settings" (merge $repair (deepCopy $c.Values.startupProbe))) | nindent 8 }}
+        {{- else }}
         {{- include "tentris.httpProbe" (dict "ctx" $c "path" "/health/live" "settings" $c.Values.startupProbe) | nindent 8 }}
+        {{- end }}
       livenessProbe:
         {{- include "tentris.httpProbe" (dict "ctx" $c "path" "/health/live" "settings" $c.Values.livenessProbe) | nindent 8 }}
       readinessProbe:
@@ -229,9 +222,9 @@ spec:
         {{- end }}
     {{- if $replica }}
     - name: proxy
-      image: {{ include "tentris.image" $c }}
-      imagePullPolicy: {{ $c.Values.image.pullPolicy }}
-      command: ["python3", "-u", "/replication/proxy.py"]
+      image: {{ include "tentris.replicationImage" $c }}
+      imagePullPolicy: {{ $c.Values.replication.image.pullPolicy }}
+      args: ["proxy"]
       env:
         - name: PROXY_PORT
           value: {{ $port | quote }}
@@ -246,9 +239,6 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       volumeMounts:
-        - name: replication
-          mountPath: /replication
-          readOnly: true
         - name: replication-run
           mountPath: /run/replication
           readOnly: true
@@ -294,11 +284,6 @@ spec:
         secretName: {{ $c.Values.tls.existingSecret }}
         # Tentris reads the key through its group (set by fsGroup)
         defaultMode: 0440
-    {{- end }}
-    {{- if $replication }}
-    - name: replication
-      configMap:
-        name: {{ include "tentris.fullname" $c }}-replication
     {{- end }}
     {{- if $replica }}
     # The replicator writes the clock of its last applied write here, and the proxy and the probe read it.

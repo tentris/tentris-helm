@@ -99,6 +99,10 @@ app.kubernetes.io/version: {{ .Chart.AppVersion | quote }}
 app.kubernetes.io/managed-by: {{ .Release.Service }}
 {{- end }}
 
+{{- define "tentris.replicationImage" -}}
+{{- printf "%s:%s" .Values.replication.image.repository .Values.replication.image.tag }}
+{{- end }}
+
 {{- define "tentris.image" -}}
 {{- printf "%s:%s" .Values.image.repository (default (printf "v%s" .Chart.AppVersion) .Values.image.tag) }}
 {{- end }}
@@ -121,6 +125,7 @@ A replica applies a minute of the primary's inserts as one update, so its reques
 {{- $_ := set $serve "limit-snapshots" 0 }}
 {{- else }}
 {{- $_ := set $serve "limit-query-and-update-request-body-size" (int .ctx.Values.replication.requestBodyBytes) }}
+{{- $_ := set $serve "auto-repair" true }}
 {{- end }}
 {{- $_ := set $parsed "serve" $serve }}
 {{- toToml $parsed }}

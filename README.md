@@ -205,10 +205,12 @@ networkPolicy:
 - Writes go to the Service `<fullname>`, the primary. Reads can go to the Service `<fullname>-ro`, the replicas.
   A replica refuses writes with 403 and answers with the headers `X-Tentris-Role`, `X-Tentris-Pod` and
   `X-Tentris-Lag`, the seconds its data is behind the primary.
-- A sidecar of the primary streams the transaction log, with a mark at least every second that tells up to which
-  byte the log was complete at which time. On its first start, a replica copies the primary's latest snapshot and
-  log. Then it applies the new log entries
-  once every `replication.intervalSeconds`, the inserts of an interval merged into updates of at most
+- The sidecars run `tentris-replica` from `replication.image`: `source` next to the primary, `follow` and `proxy` in
+  each replica.
+- `source` streams the primary's transaction log, with a mark at least every second that tells up to which byte the
+  log was complete at which time. On its first start, a replica copies the primary's latest snapshot and log, and its
+  Tentris rebuilds its datastore from them, within `replication.repairTimeoutSeconds`. Then the replica applies the
+  new log entries once every `replication.intervalSeconds`, the inserts of an interval merged into updates of at most
   `replication.mergeBytes`. Each update also stores the log position, so a restarted replica continues where it
   stopped.
 - A replica gets reads only while its data is at most `replication.maxLagSeconds` behind the primary, measured by
@@ -216,7 +218,7 @@ networkPolicy:
 - Replication needs `auth.existingSecret`, and does not work with TLS inside the pod.
 - The primary keeps its whole transaction log while replication is on, so the log grows with every write, and a
   new replica replays it from the primary's last snapshot. Size the volumes for that.
-- A new replica copies the latest snapshot and replays each log entry written since then, one update at a time.
+- A new replica's Tentris replays each log entry written since the latest snapshot, one update at a time.
   Load a large dataset with `tentris load` while the primary is stopped, before replicas are added: the load ends
   with a snapshot, so a new replica starts with almost nothing to replay.
 - Replicas replay SPARQL updates. A Graph Store Protocol write on the primary stops each replica until its pod
