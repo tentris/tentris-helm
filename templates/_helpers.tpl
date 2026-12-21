@@ -74,3 +74,33 @@ httpGet:
   value: /auth/password
 {{- end }}
 {{- end }}
+
+{{- define "tentris.replicaName" -}}
+{{- printf "%s-ro" (include "tentris.fullname" .) }}
+{{- end }}
+
+{{- define "tentris.replicaSelectorLabels" -}}
+app.kubernetes.io/name: {{ include "tentris.name" . }}-replica
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- end }}
+
+{{- define "tentris.config" -}}
+{{- $config := .ctx.Values.config | default "" }}
+{{- if .ctx.Values.replication.enabled }}
+{{- $parsed := fromToml $config }}
+{{- if hasKey $parsed "Error" }}
+{{- fail (printf "config is not valid TOML: %s" (get $parsed "Error")) }}
+{{- end }}
+{{- $serve := get $parsed "serve" | default dict }}
+{{- if eq .role "primary" }}
+{{- $_ := set $serve "limit-snapshots" 0 }}
+{{- else }}
+{{- $_ := set $serve "limit-query-and-update-request-body-size" "unlimited" }}
+{{- $_ := set $serve "auto-repair" true }}
+{{- end }}
+{{- $_ := set $parsed "serve" $serve }}
+{{- toToml $parsed }}
+{{- else }}
+{{- $config }}
+{{- end }}
+{{- end }}

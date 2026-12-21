@@ -1,0 +1,46 @@
+{{- if .Values.replication.enabled }}
+{{- if not .Values.auth.existingSecret }}
+{{- fail "replication needs auth.existingSecret" }}
+{{- end }}
+{{- if .Values.tls.existingSecret }}
+{{- fail "replication does not work with tls.existingSecret" }}
+{{- end }}
+{{- if le (int .Values.replication.maxLagSeconds) (add (int .Values.replication.intervalSeconds) 2) }}
+{{- fail "replication.maxLagSeconds must be larger than replication.intervalSeconds plus 2" }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tentris.replicaName" . }}
+  labels:
+    {{- include "tentris.labels" . | nindent 4 }}
+  {{- with .Values.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+  selector:
+    {{- include "tentris.replicaSelectorLabels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "tentris.fullname" . }}-replication
+  labels:
+    {{- include "tentris.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  ports:
+    - name: replication
+      port: 9081
+      targetPort: 9081
+      protocol: TCP
+  selector:
+    {{- include "tentris.selectorLabels" . | nindent 4 }}
+{{- end }}

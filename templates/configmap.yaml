@@ -6,4 +6,15 @@ metadata:
     {{- include "tentris.labels" . | nindent 4 }}
 data:
   # An empty config file uses the default values of tentris.
-  tentris-server-config.toml: {{ .Values.config | default "" | quote }}
+  tentris-server-config.toml: {{ include "tentris.config" (dict "ctx" . "role" "primary") | quote }}
+{{- if .Values.replication.enabled }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "tentris.replicaName" . }}
+  labels:
+    {{- include "tentris.labels" . | nindent 4 }}
+data:
+  tentris-server-config.toml: {{ include "tentris.config" (dict "ctx" . "role" "replica") | quote }}
+{{- end }}

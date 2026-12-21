@@ -188,6 +188,22 @@ Many ingress controllers stop a request after 60 seconds and limit the size of r
 Their limits need to be raised to match the limits set in the config of Tentris.
 If Tentris serves HTTPS itself (`tls.existingSecret`), the ingress also needs to connect to it over HTTPS.
 
+### Read-only replicas
+
+`replication.enabled: true` runs `replication.replicas` read-only copies of the primary in the StatefulSet
+`<fullname>-ro`, behind the Service `<fullname>-ro`. Writes go to the Service `<fullname>`. It needs
+`auth.existingSecret`.
+
+- Sidecars run `tentris-replica` from `replication.image`: `source` next to the primary, `follow` and `proxy` next
+  to each replica.
+- A new replica copies the primary's latest snapshot and log, and its Tentris rebuilds its datastore from them on its
+  first start. Then the replica applies the primary's writes once every `replication.intervalSeconds`.
+- A replica gets reads only while it is at most `replication.maxLagSeconds` behind. It refuses writes with 403 and
+  names itself and its lag in the headers `X-Tentris-Pod` and `X-Tentris-Lag`.
+- The primary keeps its whole transaction log, and a new replica replays it from the latest snapshot. Load large
+  datasets with `tentris load` before adding replicas, so that they start from a recent snapshot.
+- Graph Store Protocol writes and `LOAD` are not replicated.
+
 ## Loading data
 
 Tentris reads N-Triples, Turtle, N-Quads, TriG, RDF/XML and JSON-LD.

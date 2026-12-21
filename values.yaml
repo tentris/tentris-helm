@@ -22,6 +22,23 @@ license:
   # Name of a Secret with the key tentris-license.toml.
   existingSecret: ""
 
+# Read-only replicas in the StatefulSet and Service <fullname>-ro, see "Read-only replicas" in the README.
+replication:
+  enabled: false
+  replicas: 0
+  # A replica applies the primary's writes once per interval.
+  intervalSeconds: 60
+  # A replica gets reads only while its data is at most this many seconds behind the primary.
+  maxLagSeconds: 3600
+  # A replica merges the inserts of an interval into updates of at most this size.
+  mergeBytes: 134217728
+  # How long a replica's tentris may take on its first start to rebuild its copy of the primary.
+  repairTimeoutSeconds: 3600
+  image:
+    repository: ghcr.io/tentris/tentris-replica
+    tag: "0.1.0"
+    pullPolicy: IfNotPresent
+
 # TLS inside the pod.
 # Terminating TLS at the ingress is usually simpler.
 tls:
