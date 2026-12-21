@@ -39,7 +39,7 @@ spec:
   ports:
     - name: replication
       port: 9081
-      targetPort: replication
+      targetPort: 9081
       protocol: TCP
   selector:
     {{- include "tentris.selectorLabels" . | nindent 4 }}
